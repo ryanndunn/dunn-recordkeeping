@@ -56,6 +56,17 @@ abstract class SyncedRecordsNotifier extends Notifier<Records> {
 
   Future<void> remove(String id) => _change(id, null);
 
+  /// Adds or replaces several at once.
+  Future<void> putAll(Map<String, Map<String, dynamic>> values) async {
+    if (values.isEmpty) return;
+    final at = ref.read(clockProvider)().toUtc();
+    await _save({
+      ...state,
+      for (final e in values.entries) e.key: (value: e.value, at: at),
+    });
+    ref.read(syncProvider.notifier).localChanged();
+  }
+
   Future<void> _change(String id, Map<String, dynamic>? value) async {
     await _save({
       ...state,

@@ -139,6 +139,13 @@ abstract class SyncedPlacesNotifier extends Notifier<List<SavedAddress>> {
     await _set(list);
   }
 
+  /// Adds [created] all at once (the one-time import).
+  Future<void> addAll(List<SavedAddress> created) async {
+    if (created.isEmpty) return;
+    await _set([...state, ...created]);
+    _changed();
+  }
+
   Future<SavedAddress> _insert(SavedAddress created) async {
     await _set([...state, created]);
     _changed();
@@ -413,6 +420,14 @@ class TripsNotifier extends Notifier<List<Trip>> {
       for (final t in state)
         if (t.id != id) t,
     ]);
+    _changed();
+  }
+
+  /// Adds past drives (the one-time import); they upload with the next
+  /// sync.
+  Future<void> addAll(List<Trip> trips) async {
+    if (trips.isEmpty) return;
+    await _set([...state, ...trips]..sort((a, b) => a.date.compareTo(b.date)));
     _changed();
   }
 

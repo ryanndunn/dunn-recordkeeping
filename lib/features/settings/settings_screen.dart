@@ -11,6 +11,7 @@ import '../log_trip/log_trip_screen.dart';
 import '../../widgets/place_dialog.dart';
 import '../../widgets/refresh_all_button.dart';
 import 'tracking_activity_page.dart';
+import '../import/import_page.dart';
 import '../../background/job_watcher.dart'
     show openTrackingNotificationSettings;
 
@@ -120,6 +121,19 @@ class SettingsScreen extends ConsumerWidget {
             ),
             trailing: const Icon(Icons.edit_outlined),
             onTap: () => _editApiKey(context, ref),
+          ),
+          // One-time import of the business's data. Remove once done.
+          section('Import'),
+          ListTile(
+            leading: const Icon(Icons.upload_file),
+            title: const Text('Import clients and history'),
+            subtitle: const Text(
+              'From the import spreadsheet (Import template.xlsx)',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute<void>(builder: (_) => const ImportPage())),
           ),
           const SizedBox(height: 24),
         ],
