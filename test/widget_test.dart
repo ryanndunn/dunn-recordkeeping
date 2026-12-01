@@ -422,7 +422,11 @@ void main() {
     // A page, not a popup: name in the app bar, trips listed.
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.widgetWithText(AppBar, 'Clinic'), findsOneWidget);
-    expect(find.text('In progress'), findsOneWidget, reason: 'job started');
+    expect(
+      find.textContaining('In progress'),
+      findsWidgets,
+      reason: 'job started',
+    );
     expect(find.textContaining('8.4 mi'), findsWidgets);
     // No phone yet: Call and Text are greyed out.
     FilledButton action(String label) => tester.widget<FilledButton>(
@@ -786,18 +790,17 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Save'));
     await tester.pumpAndSettle();
     expect(find.text('Upcoming'), findsOneWidget);
-    const booked = 'Sun 11/15/26 · 9:00 AM – 12:00 PM';
-    expect(find.text(booked), findsOneWidget);
+    expect(find.text('1 · \$225.00'), findsOneWidget);
+    expect(find.text('11/15/26'), findsOneWidget);
     expect(
-      find.text('3 h 00 m with the client · \$225\nGarage clean-out'),
+      find.textContaining('9:00 AM – 12:00 PM · Garage clean-out'),
       findsOneWidget,
     );
 
-    // Clients pre-pay: mark it paid by Venmo.
-    expect(find.text('1 to bill · \$225'), findsOneWidget);
-    await tester.ensureVisible(find.text('Need to bill'));
+    // Clients pre-pay: tap it and mark it paid by Venmo.
+    await tester.ensureVisible(find.text('11/15/26'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Need to bill'));
+    await tester.tap(find.text('11/15/26'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Paid').last);
     await tester.pumpAndSettle();
@@ -809,12 +812,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
     await tester.pumpAndSettle();
-    expect(find.text('Paid'), findsOneWidget);
-    expect(find.text('Venmo'), findsOneWidget);
-    expect(find.text('Nothing to bill'), findsOneWidget);
+    // Still upcoming, now paid.
+    expect(find.textContaining('Paid by Venmo'), findsOneWidget);
+    expect(find.text('Need to bill'), findsNothing);
+    expect(find.text('Send bill'), findsNothing);
 
     // Cancel it.
-    await tester.tap(find.text(booked));
+    await tester.tap(find.text('Edit booking'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel session'));
     await tester.pumpAndSettle();
@@ -1040,6 +1044,52 @@ void main() {
     expect(find.text('Send join link (2)'), findsOneWidget);
   });
 
+  testWidgets('clients with sessions to bill or bills not paid are marked', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 2200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final prefs = {
+      ..._savedPrefs,
+      'addresses_v1': jsonEncode([
+        for (final c
+            in jsonDecode(_savedPrefs['addresses_v1']! as String) as List)
+          if ((c as Map<String, dynamic>)['id'] == 'c')
+            {
+              ...c,
+              'scheduled': [
+                {
+                  'id': 's1',
+                  'start': '2026-11-10T09:00:00',
+                  'end': '2026-11-10T12:00:00',
+                },
+              ],
+            }
+          else
+            c,
+      ]),
+    };
+    await pumpApp(tester, prefs, openLogTrip: false);
+    expect(find.textContaining('Unpaid bill'), findsNothing);
+    // Done and not billed yet.
+    expect(find.text('To bill · \$225'), findsOneWidget);
+
+    await tester.tap(find.text('Clinic'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('11/10/26'));
+    await tester.tap(find.text('11/10/26'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Billed').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
+    await tester.pumpAndSettle();
+    await goBack(tester);
+
+    expect(find.text('Unpaid bill · \$225'), findsOneWidget);
+    expect(find.textContaining('To bill'), findsNothing);
+  });
+
   testWidgets('a paid session and an added expense show in Payments', (
     tester,
   ) async {
@@ -1071,8 +1121,14 @@ void main() {
     // Mark Clinic's session paid by Zelle.
     await tester.tap(find.text('Clinic'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Need to bill'));
-    await tester.tap(find.text('Need to bill'));
+    // Its details open from the client's page too.
+    await tester.ensureVisible(find.text('Details'));
+    await tester.tap(find.text('Details'));
+    await tester.pumpAndSettle();
+    expect(find.text('Session details'), findsOneWidget);
+    await goBack(tester);
+    await tester.ensureVisible(find.text('11/10/26'));
+    await tester.tap(find.text('11/10/26'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Paid').last);
     await tester.pumpAndSettle();
@@ -1094,7 +1150,7 @@ void main() {
     expect(find.textContaining('Zelle · paid'), findsOneWidget);
 
     // The session's full details.
-    await tester.tap(find.byTooltip('Session details'));
+    await tester.tap(find.widgetWithText(TextButton, 'Details'));
     await tester.pumpAndSettle();
     expect(find.text('Session details'), findsOneWidget);
     expect(find.text('9:00 AM – 12:00 PM'), findsOneWidget, reason: 'booked');
@@ -1103,6 +1159,19 @@ void main() {
     expect(find.text('Edit billing'), findsOneWidget);
     expect(find.text('Send bill'), findsNothing, reason: 'already paid');
     await goBack(tester);
+
+    // Headings sort: up, down, then back to the usual order.
+    final amount = find.text('Amount').last;
+    expect(find.byIcon(Icons.unfold_more), findsWidgets, reason: 'sortable');
+    await tester.tap(amount);
+    await tester.pump();
+    expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
+    await tester.tap(amount);
+    await tester.pump();
+    expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
+    await tester.tap(amount);
+    await tester.pump();
+    expect(find.byIcon(Icons.arrow_downward), findsNothing);
 
     await tester.tap(find.textContaining('Payments ('));
     await tester.pumpAndSettle();

@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../models/saved_address.dart';
 import '../../services/client_list.dart';
+import '../../state/money_provider.dart'
+    show toBillProvider, unpaidBillsProvider;
 import '../../state/providers.dart';
 import '../../widgets/client_dialog.dart';
 import '../../widgets/page_body.dart';
@@ -86,6 +88,8 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
   @override
   Widget build(BuildContext context) {
     final all = ref.watch(addressesProvider);
+    final unpaid = ref.watch(unpaidBillsProvider);
+    final toBill = ref.watch(toBillProvider);
     final query = _search.text;
     // Counts follow the search, so each chip says how many match.
     final found = [
@@ -301,6 +305,8 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                                             .remove(c.id),
                                         child: _ClientTile(
                                           client: c,
+                                          unpaid: unpaid[c.id],
+                                          toBill: toBill[c.id],
                                           onTap: () => _openClient(context, c),
                                           onCall: c.phone.isEmpty
                                               ? null
@@ -342,9 +348,17 @@ class _ClientTile extends StatelessWidget {
     required this.onTap,
     required this.onCall,
     required this.onEmail,
+    this.unpaid,
+    this.toBill,
   });
 
   final SavedAddress client;
+
+  /// Bills sent and not paid yet, if any.
+  final ({int count, double total})? unpaid;
+
+  /// Finished sessions not billed yet, if any.
+  final ({int count, double total})? toBill;
   final VoidCallback onTap;
   final VoidCallback? onCall;
   final VoidCallback? onEmail;
@@ -366,10 +380,44 @@ class _ClientTile extends StatelessWidget {
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (!c.isActive)
+          if (!c.isActive || unpaid != null || toBill != null)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 2),
-              child: ClientStatusBadge(client: c),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  if (!c.isActive) ClientStatusBadge(client: c),
+                  if (toBill case final t?)
+                    _BillBadge(
+                      t,
+                      one: 'To bill',
+                      many: 'sessions to bill',
+                      icon: Icons.request_quote_outlined,
+                      colors: billingColors(
+                        BillingStatus.needToBill,
+                        Theme.of(context).colorScheme,
+                      ),
+                    ),
+                  if (unpaid case final u?)
+                    _BillBadge(
+                      u,
+                      one: 'Unpaid bill',
+                      many: 'unpaid bills',
+                      icon: Icons.receipt_long_outlined,
+                      // Amber, so it stands out from the statuses.
+                      colors: Theme.of(context).brightness == Brightness.dark
+                          ? (
+                              bg: const Color(0xFF5C4300),
+                              fg: const Color(0xFFFFE08A),
+                            )
+                          : (
+                              bg: const Color(0xFFFFE08A),
+                              fg: const Color(0xFF5C4300),
+                            ),
+                    ),
+                ],
+              ),
             ),
           Text(
             [
@@ -402,6 +450,48 @@ class _ClientTile extends StatelessWidget {
               icon: const Icon(Icons.email_outlined),
               onPressed: onEmail,
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Unpaid bill · $262.50", "2 sessions to bill · $300".
+class _BillBadge extends StatelessWidget {
+  const _BillBadge(
+    this.totals, {
+    required this.one,
+    required this.many,
+    required this.icon,
+    required this.colors,
+  });
+
+  final ({int count, double total}) totals;
+  final String one;
+  final String many;
+  final IconData icon;
+  final ({Color bg, Color fg}) colors;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = colors;
+    final what = totals.count == 1 ? one : '${totals.count} $many';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: c.bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: c.fg),
+          const SizedBox(width: 4),
+          Text(
+            totals.total > 0 ? '$what · ${formatDollars(totals.total)}' : what,
+            style: theme.textTheme.labelMedium?.copyWith(color: c.fg),
+          ),
         ],
       ),
     );

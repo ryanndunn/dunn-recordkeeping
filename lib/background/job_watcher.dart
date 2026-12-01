@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'dart:ui' show DartPluginRegistrant;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:geolocator/geolocator.dart';
@@ -25,7 +26,16 @@ import 'arrival_handler.dart';
 /// place ends it. Saved places (clients, donation centers, home) are left
 /// to their geofences, so a stop is never logged twice.
 
-const _channelId = 'job_watch';
+/// Android shows a notification while the phone watches location in the
+/// background; it can't be left out. Its channel is the quietest there
+/// is (no sound, no status-bar icon, folded at the bottom), and can be
+/// turned off in Android's settings ([openTrackingNotificationSettings])
+/// without stopping the watching. (Session started and ended
+/// notifications have their own channel.)
+const trackingChannelId = 'job_watch_quiet';
+
+/// The first version's channel, a little louder; removed.
+const _oldChannelId = 'job_watch';
 const _notificationId = 7301;
 
 bool get _supported => !kIsWeb && Platform.isAndroid;
@@ -33,27 +43,33 @@ bool get _supported => !kIsWeb && Platform.isAndroid;
 /// Sets the service up. Called once at app start.
 Future<void> configureJobWatcher() async {
   if (!_supported) return;
-  await FlutterLocalNotificationsPlugin()
+  final android = FlutterLocalNotificationsPlugin()
       .resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin
-      >()
-      ?.createNotificationChannel(
-        const AndroidNotificationChannel(
-          _channelId,
-          'In a session',
-          description: 'Shown while the app watches for stops during a session',
-          importance: Importance.low,
-        ),
-      );
+      >();
+  await android?.deleteNotificationChannel(channelId: _oldChannelId);
+  await android?.createNotificationChannel(
+    const AndroidNotificationChannel(
+      trackingChannelId,
+      'Tracking during a session',
+      description:
+          'Android requires this while the phone watches for stops. Safe '
+          'to turn off; tracking and session notifications keep working.',
+      importance: Importance.min,
+      playSound: false,
+      enableVibration: false,
+      showBadge: false,
+    ),
+  );
   await FlutterBackgroundService().configure(
     androidConfiguration: AndroidConfiguration(
       onStart: jobWatcherMain,
       autoStart: false,
       autoStartOnBoot: false,
       isForegroundMode: true,
-      notificationChannelId: _channelId,
-      initialNotificationTitle: 'In a session',
-      initialNotificationContent: 'Watching for stops to log mileage',
+      notificationChannelId: trackingChannelId,
+      initialNotificationTitle: 'Tracking this session',
+      initialNotificationContent: 'Tap and hold to turn this off',
       foregroundServiceNotificationId: _notificationId,
       foregroundServiceTypes: [AndroidForegroundType.location],
     ),
@@ -151,12 +167,6 @@ Future<void> jobWatcherMain(ServiceInstance service) async {
             await stop();
             return;
           }
-          if (service is AndroidServiceInstance) {
-            await service.setForegroundNotificationInfo(
-              title: 'In a session since ${formatClock(running.start)}',
-              content: 'Watching for stops to log mileage',
-            );
-          }
           final found = detector.add(p.latitude, p.longitude, p.timestamp);
           // A slow connection must not leave the watcher stuck on one
           // stop and blind to the next.
@@ -216,5 +226,21 @@ Future<({StopKind kind, Place place})> nameStop(Place here) async {
     return (kind: StopKind.other, place: here);
   } finally {
     client.close();
+  }
+}
+
+const _settingsChannel = MethodChannel('dunn/notifications');
+
+/// Opens Android's settings for the tracking notification, where it can
+/// be turned off. False if they couldn't be opened.
+Future<bool> openTrackingNotificationSettings() async {
+  if (!_supported) return false;
+  try {
+    return await _settingsChannel.invokeMethod<bool>('openChannelSettings', {
+          'channel': trackingChannelId,
+        }) ??
+        false;
+  } catch (_) {
+    return false;
   }
 }

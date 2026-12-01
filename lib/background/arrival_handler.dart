@@ -22,6 +22,7 @@ import '../services/local_store.dart';
 import '../services/mileage_sheet.dart';
 import '../services/routes_distance_service.dart';
 import '../services/secret_store.dart';
+import '../services/settings_sync.dart';
 import '../services/tracking_log.dart';
 
 /// Called by Android (in the background, even with the app closed) when
@@ -144,17 +145,19 @@ Future<void> handleStop(StopKind kind, Place place, DateTime arrivedAt) async {
   if (!outcome.needsMiles && spreadsheetId != null) {
     try {
       final ended = outcome.endedJob;
+      final allTrips = [
+        ...store.loadTrips(),
+        for (final e in await inbox.load()) e.trip,
+      ];
       final uploaded = await _uploadInBackground(
         spreadsheetId,
         store,
         trip: trip,
         job: ended,
-        jobMiles: ended == null
-            ? 0
-            : jobMiles(ended, [
-                ...store.loadTrips(),
-                for (final e in await inbox.load()) e.trip,
-              ]),
+        jobMiles: ended == null ? 0 : jobMiles(ended, allTrips),
+        jobSummary: ended == null
+            ? null
+            : summarizeJob(ended, allTrips, DateTime.now()),
       );
       if (uploaded.trip) {
         trip = trip.copyWith(synced: true);
@@ -185,13 +188,16 @@ bool _signInReady = false;
 
 /// Gets a Google token without any screen (works only if access was
 /// already granted in the app) and adds the trip row (and the job row,
-/// if a job just ended). Says which made it.
+/// if a job just ended). Says which made it. A job that just ended
+/// ([jobSummary]) is also shared with the other device right away, so it
+/// doesn't wait for the app to be opened.
 Future<({bool trip, bool job})> _uploadInBackground(
   String spreadsheetId,
   LocalStore store, {
   required Trip trip,
   Job? job,
   double jobMiles = 0,
+  JobSummary? jobSummary,
 }) async {
   final email = store.googleEmail;
   const none = (trip: false, job: false);
@@ -216,6 +222,14 @@ Future<({bool trip, bool job})> _uploadInBackground(
   if (tokens == null) return none;
   final client = _BearerClient(tokens.accessToken);
   try {
+    if (jobSummary != null) {
+      try {
+        await _shareJob(DriveSettingsRemote(client), jobSummary);
+      } catch (e) {
+        // The app shares it next time it syncs.
+        debugPrint('Dunn Record Keeping: sharing the session failed: $e');
+      }
+    }
     final sheet = GoogleMileageSheet(client);
     await sheet.addTrips(spreadsheetId, [trip]);
     if (job == null) return (trip: true, job: false);
@@ -230,6 +244,16 @@ Future<({bool trip, bool job})> _uploadInBackground(
   } finally {
     client.close();
   }
+}
+
+/// Adds [job] to the synced settings file, which the other device reads
+/// for its client pages and Billing.
+Future<void> _shareJob(SettingsRemote remote, JobSummary job) async {
+  final doc = await remote.read();
+  // No file yet: the app makes it, with this job, when it next syncs.
+  if (doc == null) return;
+  final updated = withJob(doc, job);
+  if (updated != null) await remote.write(updated);
 }
 
 class _BearerClient extends http.BaseClient {
@@ -304,7 +328,7 @@ Future<void> _notify({
   if (started != null) {
     return (
       title: 'Session started${who(started)}',
-      body: 'Started ${formatClock(started.start)}. Watching for stops.',
+      body: 'Started ${formatClock(started.start)}.',
     );
   }
   if (ended != null) {

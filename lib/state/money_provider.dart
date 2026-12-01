@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/billing.dart';
 import '../models/lead.dart';
 import '../models/money.dart';
 import '../services/client_jobs.dart';
@@ -215,6 +216,41 @@ final allSessionsProvider = Provider<List<SessionRow>>(
     jobs: ref.watch(allJobSummariesProvider),
     trips: ref.watch(tripsProvider),
     now: ref.read(clockProvider)(),
+  ),
+);
+
+/// How many sessions and their total, by client id.
+typedef BillTotals = Map<String, ({int count, double total})>;
+
+BillTotals _totalsWhere(List<SessionRow> rows, bool Function(SessionRow) keep) {
+  final out = <String, ({int count, double total})>{};
+  for (final r in rows) {
+    if (!keep(r)) continue;
+    final was = out[r.client.id] ?? (count: 0, total: 0.0);
+    out[r.client.id] = (
+      count: was.count + 1,
+      total: was.total + (r.amount ?? 0),
+    );
+  }
+  return out;
+}
+
+/// Bills sent and not yet paid, by client id.
+final unpaidBillsProvider = Provider<BillTotals>(
+  (ref) => _totalsWhere(
+    ref.watch(allSessionsProvider),
+    (r) => r.status == BillingStatus.billed,
+  ),
+);
+
+/// Finished sessions with no bill sent yet, by client id. (Upcoming and
+/// in-progress sessions aren't ready to bill.)
+final toBillProvider = Provider<BillTotals>(
+  (ref) => _totalsWhere(
+    ref.watch(allSessionsProvider),
+    (r) =>
+        r.status == BillingStatus.needToBill &&
+        r.session.state == ClientJobState.completed,
   ),
 );
 

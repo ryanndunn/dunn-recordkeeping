@@ -267,6 +267,18 @@ SyncDoc jobDocFromLocal(List<JobSummary> jobs) => {
     '$jobPrefix${j.job.id}': SyncField(j.toJson(), j.changedAt.toUtc()),
 };
 
+/// [doc] with [job] added (or updated), for sharing a job the moment it
+/// ends, from the background, without the rest of a sync. Null when the
+/// doc already has it as it is.
+SyncDoc? withJob(SyncDoc doc, JobSummary job) {
+  final entry = jobDocFromLocal([job]).entries.single;
+  final had = doc[entry.key];
+  if (had != null && docsEqual({entry.key: had}, {entry.key: entry.value})) {
+    return null;
+  }
+  return {...doc, entry.key: entry.value};
+}
+
 /// The jobs in [doc] that this device didn't record.
 SyncDoc otherDeviceJobs(SyncDoc doc, Set<String> localIds) => {
   for (final e in doc.entries)

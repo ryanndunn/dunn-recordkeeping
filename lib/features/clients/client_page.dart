@@ -19,6 +19,8 @@ import '../../services/client_jobs.dart';
 import '../../services/policy_forms.dart' show PolicyProgress;
 import '../../state/policy_forms_provider.dart';
 import '../payments/send_bill_dialog.dart';
+import '../payments/session_details_page.dart' show openSessionDetails;
+import '../payments/session_tables.dart';
 import '../policy_forms/policy_forms_page.dart';
 import '../../services/jobs.dart' show formatClock, formatHours;
 import 'client_status.dart';
@@ -1866,11 +1868,6 @@ class _JobsSection extends StatefulWidget {
 }
 
 class _JobsSectionState extends State<_JobsSection> {
-  static const _preview = 5;
-  bool _allCompleted = false;
-
-  static String _miles(double m) => '${m.toStringAsFixed(1)} mi';
-
   Future<void> _schedule([ScheduledJob? existing]) async {
     final result = await showBookingDialog(
       context,
@@ -1927,49 +1924,11 @@ class _JobsSectionState extends State<_JobsSection> {
     await widget.onSave((c) => withBilling(c, e, picked));
   }
 
-  /// "3 h 30 m with the client · $262.50".
-  String _timeAndAmount(ClientJobEntry e, {bool soFar = false}) {
-    final t = e.time;
-    final amount = sessionAmount(widget.client, e);
-    return [
-      if (t != null)
-        '${formatHours(t)} with the client${soFar ? ' so far' : ''}',
-      if (amount != null) formatDollars(amount),
-    ].join(' · ');
-  }
-
-  Widget _tile(
-    ClientJobEntry e, {
-    required Widget leading,
-    required String title,
-    required List<String> lines,
-    VoidCallback? onTap,
-  }) => ListTile(
-    leading: leading,
-    title: Text(title),
-    subtitle: _lines(lines),
-    trailing: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (billingFor(widget.client, e).status != BillingStatus.paid)
-          IconButton(
-            tooltip: billingFor(widget.client, e).status == BillingStatus.billed
-                ? 'Resend bill'
-                : 'Send bill',
-            icon: const Icon(Icons.send_outlined),
-            onPressed: () => showSendBillDialog(
-              context,
-              clientId: widget.client.id,
-              session: e,
-            ),
-          ),
-        _BillingChip(
-          billing: billingFor(widget.client, e),
-          onTap: () => _setBilling(e),
-        ),
-      ],
-    ),
-    onTap: onTap ?? () => _setBilling(e),
+  SessionRow _row(ClientJobEntry e) => SessionRow(
+    client: widget.client,
+    session: e,
+    billing: billingFor(widget.client, e),
+    amount: sessionAmount(widget.client, e),
   );
 
   @override
@@ -1978,49 +1937,40 @@ class _JobsSectionState extends State<_JobsSection> {
     final muted = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    List<ClientJobEntry> inState(ClientJobState s) => [
-      for (final e in widget.entries)
-        if (e.state == s) e,
-    ];
-    final upcoming = inState(ClientJobState.upcoming);
-    final running = inState(ClientJobState.inProgress);
-    final completed = inState(ClientJobState.completed);
     final year = widget.now.year;
-    final doneThisYear = completed.where(
-      (e) => e.start.year == year && !e.noTrips,
+    final doneThisYear = widget.entries.where(
+      (e) =>
+          e.state == ClientJobState.completed &&
+          e.start.year == year &&
+          !e.noTrips,
     );
     final hours = doneThisYear.fold(
       Duration.zero,
       (sum, e) => sum + (e.time ?? Duration.zero),
     );
 
-    // Money by billing status, across every session.
-    double total(Iterable<ClientJobEntry> es) => es.fold<double>(
-      0,
-      (sum, e) => sum + (sessionAmount(widget.client, e) ?? 0),
-    );
-    Iterable<ClientJobEntry> withStatus(BillingStatus s) =>
-        widget.entries.where((e) => billingFor(widget.client, e).status == s);
-    final paidThisYear = total(
-      withStatus(BillingStatus.paid).where((e) => e.start.year == year),
-    );
-    final toBill = withStatus(BillingStatus.needToBill).toList();
-    final awaiting = withStatus(BillingStatus.billed).toList();
-
-    Widget group(String title, List<Widget> rows) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Text(title, style: theme.textTheme.titleSmall),
-        ),
-        ...rows,
-      ],
-    );
-
-    final shownCompleted = _allCompleted
-        ? completed
-        : completed.take(_preview).toList();
+    // The same tables as Billing: upcoming, to bill, billed, paid.
+    final rows = [for (final e in widget.entries) _row(e)];
+    List<SessionRow> where(bool Function(SessionRow r) keep) => [
+      for (final r in rows)
+        if (keep(r)) r,
+    ];
+    bool isUpcoming(SessionRow r) => r.session.state == ClientJobState.upcoming;
+    int oldestFirst(SessionRow a, SessionRow b) =>
+        a.session.start.compareTo(b.session.start);
+    final upcoming = where(isUpcoming)..sort(oldestFirst);
+    final toBill = where(
+      (r) => !isUpcoming(r) && r.status == BillingStatus.needToBill,
+    )..sort(oldestFirst);
+    final billed = where(
+      (r) => !isUpcoming(r) && r.status == BillingStatus.billed,
+    )..sort(oldestFirst);
+    // Paid ahead stays under Upcoming until it happens.
+    final paid = where((r) => !isUpcoming(r) && r.status == BillingStatus.paid)
+      ..sort((a, b) => b.paidDay.compareTo(a.paidDay));
+    final paidThisYear = rows
+        .where((r) => r.status == BillingStatus.paid && r.paidDay.year == year)
+        .fold<double>(0, (sum, r) => sum + (r.amount ?? 0));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2038,167 +1988,50 @@ class _JobsSectionState extends State<_JobsSection> {
             ),
           ],
         ),
-        Card.outlined(
-          margin: EdgeInsets.zero,
-          clipBehavior: Clip.antiAlias,
-          child: widget.entries.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(
-                    'No sessions yet. Schedule one here, or just go: arriving '
-                    'at their address starts a session.',
-                    style: muted,
-                  ),
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                      child: Row(
-                        children: [
-                          _Stat('${doneThisYear.length}', 'sessions in $year'),
-                          _Stat(formatHours(hours), 'with the client'),
-                          _Stat(formatDollars(paidThisYear), 'paid in $year'),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: Text(
-                        [
-                          toBill.isEmpty
-                              ? 'Nothing to bill'
-                              : '${toBill.length} to bill · '
-                                    '${formatDollars(total(toBill))}',
-                          if (awaiting.isNotEmpty)
-                            '${awaiting.length} billed, not paid · '
-                                '${formatDollars(total(awaiting))}',
-                        ].join('   ·   '),
-                        style: muted,
-                      ),
-                    ),
-                    if (upcoming.isNotEmpty) ...[
-                      const Divider(height: 1),
-                      group('Upcoming', [
-                        for (final e in upcoming)
-                          _tile(
-                            e,
-                            leading: const Icon(Icons.event_outlined),
-                            title: _booked(e.scheduled!),
-                            lines: [
-                              e.scheduled!.end == null
-                                  ? 'No end time'
-                                  : _timeAndAmount(e),
-                              e.scheduled!.notes,
-                            ],
-                            onTap: () => _schedule(e.scheduled),
-                          ),
-                      ]),
-                    ],
-                    if (running.isNotEmpty) ...[
-                      const Divider(height: 1),
-                      group('In progress', [
-                        for (final e in running)
-                          _tile(
-                            e,
-                            leading: Icon(
-                              Icons.work,
-                              color: theme.colorScheme.primary,
-                            ),
-                            title: 'Since ${formatClock(e.start)}',
-                            lines: [
-                              _timeAndAmount(e, soFar: true),
-                              _extras(e).join(' · '),
-                            ],
-                          ),
-                      ]),
-                    ],
-                    if (completed.isNotEmpty) ...[
-                      const Divider(height: 1),
-                      group('Completed', [
-                        for (final e in shownCompleted) _completedTile(e),
-                        if (completed.length > _preview)
-                          TextButton(
-                            onPressed: () =>
-                                setState(() => _allCompleted = !_allCompleted),
-                            child: Text(
-                              _allCompleted
-                                  ? 'Show fewer'
-                                  : 'Show all ${completed.length}',
-                            ),
-                          ),
-                      ]),
-                    ],
-                  ],
-                ),
-        ),
+        if (widget.entries.isEmpty)
+          Card.outlined(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'No sessions yet. Schedule one here, or just go: arriving '
+                'at their address starts a session.',
+                style: muted,
+              ),
+            ),
+          )
+        else ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Row(
+              children: [
+                _Stat('${doneThisYear.length}', 'sessions in $year'),
+                _Stat(formatHours(hours), 'with the client'),
+                _Stat(formatDollars(paidThisYear), 'paid in $year'),
+              ],
+            ),
+          ),
+          SessionTables(
+            upcoming: upcoming,
+            toBill: toBill,
+            billed: billed,
+            paid: paid,
+            paidTitle: 'Paid',
+            paidEmpty: '',
+            hideEmpty: true,
+            paidLimit: 5,
+            onTap: (r) => _setBilling(r.session),
+            onEditBooking: (r) => _schedule(r.session.scheduled),
+            onSendBill: (r) => showSendBillDialog(
+              context,
+              clientId: widget.client.id,
+              session: r.session,
+            ),
+            onDetails: (r) => openSessionDetails(context, r),
+          ),
+        ],
       ],
     );
-  }
-
-  /// Non-empty [lines], one under the other; null if none.
-  static Widget? _lines(List<String> lines) {
-    final shown = lines.where((l) => l.isNotEmpty).toList();
-    return shown.isEmpty ? null : Text(shown.join('\n'));
-  }
-
-  /// Other addresses and other clients visited in the same session.
-  List<String> _extras(ClientJobEntry e) => [
-    if (e.places.isNotEmpty) 'at ${e.places.join(', ')}',
-    if (e.otherClients.isNotEmpty) 'also ${e.otherClients.join(', ')}',
-  ];
-
-  Widget _completedTile(ClientJobEntry e) {
-    final String title;
-    final List<String> lines;
-    if (e.noTrips) {
-      title = _booked(e.scheduled!);
-      lines = [_timeAndAmount(e), 'Booked · no trips recorded'];
-    } else if (!e.timeTracked) {
-      title = formatShortDate(e.start);
-      lines = [
-        e.scheduled?.end != null ? _timeAndAmount(e) : 'Time not tracked',
-        [_miles(e.miles), ..._extras(e)].join(' · '),
-      ];
-    } else {
-      title =
-          '${formatShortDate(e.start)} · ${formatClock(e.start)} – '
-          '${formatClock(e.end!)}';
-      lines = [
-        _timeAndAmount(e),
-        [
-          if (e.driveMiles > 0) '${_miles(e.driveMiles)} driven',
-          ..._extras(e),
-        ].join(' · '),
-        if (e.scheduled?.end != null)
-          'Booked ${formatClock(e.scheduled!.start)} – '
-              '${formatClock(e.scheduled!.end!)}',
-      ];
-    }
-    return _tile(
-      e,
-      leading: Icon(
-        e.noTrips ? Icons.event_busy_outlined : Icons.check_circle_outline,
-      ),
-      title: title,
-      lines: [...lines, e.scheduled?.notes ?? ''],
-      onTap: e.scheduled != null && e.noTrips
-          ? () => _schedule(e.scheduled)
-          : null,
-    );
-  }
-
-  /// "Tue 11/18/26 · 9:30 AM – 12:30 PM".
-  static String _booked(ScheduledJob s) {
-    final end = s.end == null ? '' : ' – ${formatClock(s.end!)}';
-    return '${_when(s.start)}$end';
-  }
-
-  /// "Tue 11/18/26 · 9:30 AM".
-  static String _when(DateTime d) {
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    return '${days[d.weekday - 1]} ${formatShortDate(d)} · ${formatClock(d)}';
   }
 }
 
@@ -2247,51 +2080,6 @@ Future<void> editSessionBilling(
   await ref
       .read(addressesProvider.notifier)
       .replace(withBilling(now, session, picked));
-}
-
-/// "Need to bill", "Billed", or "Paid · Venmo"; tap to change.
-class _BillingChip extends StatelessWidget {
-  const _BillingChip({required this.billing, required this.onTap});
-
-  final SessionBilling billing;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final c = billingColors(billing.status, theme.colorScheme);
-    final method = billing.status == BillingStatus.paid ? billing.method : null;
-    final note = method?.label ?? (billing.link == null ? null : 'Stripe link');
-    return Tooltip(
-      message: 'Billing',
-      child: Material(
-        color: c.bg,
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  billing.status.label,
-                  style: theme.textTheme.labelMedium?.copyWith(color: c.fg),
-                ),
-                if (note != null)
-                  Text(
-                    note,
-                    style: theme.textTheme.labelSmall?.copyWith(color: c.fg),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// Set a session's billing status, and how it was paid.

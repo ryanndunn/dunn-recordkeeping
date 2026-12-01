@@ -249,3 +249,33 @@ class SessionDetailsPage extends ConsumerWidget {
     );
   }
 }
+
+/// Opens [SessionDetailsPage] for [row].
+void openSessionDetails(BuildContext context, SessionRow row) => Navigator.of(
+  context,
+).push(MaterialPageRoute<void>(builder: (_) => SessionDetailsPage(row: row)));
+
+/// A small text button: "Details", which opens a session's details, or
+/// another small action for a session row.
+class DetailsButton extends StatelessWidget {
+  const DetailsButton({
+    super.key,
+    required this.onPressed,
+    this.label = 'Details',
+  });
+
+  final VoidCallback onPressed;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => TextButton(
+    style: TextButton.styleFrom(
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      minimumSize: const Size(0, 32),
+      textStyle: Theme.of(context).textTheme.labelMedium,
+    ),
+    onPressed: onPressed,
+    child: Text(label),
+  );
+}

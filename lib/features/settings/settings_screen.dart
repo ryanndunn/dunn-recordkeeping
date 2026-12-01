@@ -11,6 +11,8 @@ import '../log_trip/log_trip_screen.dart';
 import '../../widgets/place_dialog.dart';
 import '../../widgets/refresh_all_button.dart';
 import 'tracking_activity_page.dart';
+import '../../background/job_watcher.dart'
+    show openTrackingNotificationSettings;
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -184,7 +186,7 @@ class _AutoTripsSection extends ConsumerWidget {
           'Watching ${auto.watching} '
           '${auto.watching == 1 ? 'place' : 'places'}. A stop counts after '
           '5 minutes. During a session the phone also watches for other stops '
-          '(an "In a session" notification shows) to know when it ends.';
+          'to know when it ends.';
     }
 
     return Column(
@@ -238,6 +240,31 @@ class _AutoTripsSection extends ConsumerWidget {
               '→ Background usage limits → Never sleeping apps, so arrivals '
               'aren\'t delayed.',
             ),
+          ),
+        if (auto.enabled &&
+            Theme.of(context).platform == TargetPlatform.android)
+          ListTile(
+            leading: const Icon(Icons.notifications_off_outlined),
+            title: const Text('Hide the tracking notification'),
+            subtitle: const Text(
+              'Android shows a silent "Tracking this session" notification '
+              'while it watches for stops. Turn it off here; tracking and '
+              'the session started/ended notifications keep working.',
+            ),
+            trailing: const Icon(Icons.open_in_new),
+            onTap: () async {
+              final opened = await openTrackingNotificationSettings();
+              if (!opened && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Couldn\'t open Android\'s settings. Tap and hold the '
+                      'notification instead, then turn it off.',
+                    ),
+                  ),
+                );
+              }
+            },
           ),
         ListTile(
           leading: const Icon(Icons.timeline),

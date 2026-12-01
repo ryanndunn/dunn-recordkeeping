@@ -5,8 +5,6 @@ import 'package:uuid/uuid.dart';
 
 import '../../models/billing.dart';
 import '../../models/money.dart';
-import '../../services/client_jobs.dart';
-import '../../services/jobs.dart' show formatHours;
 import '../../services/ledger.dart';
 import '../../state/money_provider.dart';
 import '../../state/providers.dart';
@@ -19,6 +17,9 @@ import '../../services/club.dart' show parseSeatKey;
 import '../club/webinar_page.dart';
 import 'send_bill_dialog.dart';
 import 'session_details_page.dart';
+import 'session_tables.dart';
+import '../../widgets/ledger_table.dart';
+export '../../widgets/ledger_table.dart' show money;
 import 'stripe_page.dart';
 import '../../widgets/refresh_all_button.dart';
 
@@ -27,20 +28,6 @@ const _uuid = Uuid();
 DateTime _today(WidgetRef ref) {
   final n = ref.read(clockProvider)();
   return DateTime(n.year, n.month, n.day);
-}
-
-/// "$1,234.50".
-String money(double v) {
-  final cents = (v * 100).round();
-  final neg = cents < 0;
-  final whole = (cents.abs() ~/ 100).toString();
-  final buf = StringBuffer();
-  for (var i = 0; i < whole.length; i++) {
-    if (i > 0 && (whole.length - i) % 3 == 0) buf.write(',');
-    buf.write(whole[i]);
-  }
-  final c = (cents.abs() % 100).toString().padLeft(2, '0');
-  return '${neg ? '-' : ''}\$$buf.$c';
 }
 
 /// Every payment received (sessions, Dunn Club, other) in one table, and
@@ -245,11 +232,12 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
           const StripeBanner(),
           const SizedBox(height: 12),
           if (_view == _View.sessions)
-            _SessionsView(
+            SessionTables(
               toBill: toBill,
               billed: billed,
               paid: paid,
-              year: _year,
+              paidTitle: 'Paid in $_year',
+              paidEmpty: 'No sessions paid in $_year yet.',
               onTap: (r) => editSessionBilling(
                 context,
                 ref,
@@ -266,11 +254,7 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
                   builder: (_) => ClientPage(clientId: r.client.id),
                 ),
               ),
-              onDetails: (r) => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => SessionDetailsPage(row: r),
-                ),
-              ),
+              onDetails: (r) => openSessionDetails(context, r),
             )
           else if (_expenses)
             _ExpenseTable(
@@ -315,356 +299,6 @@ class _Total extends StatelessWidget {
   }
 }
 
-/// A table on wide windows; a list of rows on a phone.
-class _LedgerTable extends StatelessWidget {
-  const _LedgerTable({
-    required this.headers,
-    required this.rows,
-    required this.empty,
-  });
-
-  final List<String> headers;
-
-  /// Cells (the last is the amount), what a tap does, a button for the
-  /// row (e.g. Send bill), and what tapping the name (the second cell)
-  /// does instead, e.g. open the client.
-  final List<
-    ({
-      List<String> cells,
-      VoidCallback onTap,
-      Widget? action,
-      VoidCallback? onName,
-    })
-  >
-  rows;
-  final String empty;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    if (rows.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 24),
-        child: Text(empty),
-      );
-    }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 640;
-        if (!wide) {
-          return Card.outlined(
-            margin: EdgeInsets.zero,
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                for (final (i, r) in rows.indexed) ...[
-                  if (i > 0) const Divider(height: 1),
-                  ListTile(
-                    onTap: r.onTap,
-                    title: Align(
-                      alignment: Alignment.centerLeft,
-                      child: _NameCell(
-                        r.cells[1].isEmpty ? '—' : r.cells[1],
-                        onTap: r.onName,
-                      ),
-                    ),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          [
-                            r.cells[0],
-                            ...r.cells.sublist(2, r.cells.length - 1),
-                          ].where((c) => c.isNotEmpty).join(' · '),
-                        ),
-                        ?r.action,
-                      ],
-                    ),
-                    trailing: Text(
-                      r.cells.last,
-                      style: theme.textTheme.titleMedium,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          );
-        }
-        TableRow row(List<String> cells, {bool header = false}) => TableRow(
-          decoration: header
-              ? BoxDecoration(color: scheme.surfaceContainerHigh)
-              : null,
-          children: [
-            for (final (i, c) in cells.indexed)
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                child: Text(
-                  c,
-                  // The amount column, even with a button column after it.
-                  textAlign: i == headers.length - 1
-                      ? TextAlign.right
-                      : TextAlign.left,
-                  style: header ? theme.textTheme.labelLarge : null,
-                ),
-              ),
-          ],
-        );
-        final actions = rows.any((r) => r.action != null);
-        return Card.outlined(
-          margin: EdgeInsets.zero,
-          clipBehavior: Clip.antiAlias,
-          child: Table(
-            defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-            columnWidths: {
-              0: const FixedColumnWidth(100),
-              headers.length - 1: const FixedColumnWidth(120),
-              if (actions) headers.length: const IntrinsicColumnWidth(),
-            },
-            border: TableBorder(
-              horizontalInside: BorderSide(color: scheme.outlineVariant),
-            ),
-            children: [
-              row([...headers, if (actions) ''], header: true),
-              for (final r in rows)
-                TableRow(
-                  children: [
-                    for (final (i, c) in r.cells.indexed)
-                      TableRowInkWell(
-                        onTap: r.onTap,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          child: i == 1 && r.onName != null
-                              ? Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: _NameCell(c, onTap: r.onName),
-                                )
-                              : Text(
-                                  c,
-                                  textAlign: i == r.cells.length - 1
-                                      ? TextAlign.right
-                                      : TextAlign.left,
-                                ),
-                        ),
-                      ),
-                    if (actions)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: r.action ?? const SizedBox.shrink(),
-                      ),
-                  ],
-                ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-/// Sessions to bill and billed but not paid (any date), then those paid
-/// in [year], each a table with its count and total. Tap one to change
-/// its billing.
-class _SessionsView extends StatelessWidget {
-  const _SessionsView({
-    required this.toBill,
-    required this.billed,
-    required this.paid,
-    required this.year,
-    required this.onTap,
-    required this.onSendBill,
-    required this.onOpenClient,
-    required this.onDetails,
-  });
-
-  final List<SessionRow> toBill;
-  final List<SessionRow> billed;
-  final List<SessionRow> paid;
-  final int year;
-  final void Function(SessionRow r) onTap;
-  final void Function(SessionRow r) onSendBill;
-  final void Function(SessionRow r) onOpenClient;
-  final void Function(SessionRow r) onDetails;
-
-  /// "3 · $750" (and how many have no amount yet).
-  static String _sum(List<SessionRow> rows) {
-    final total = rows.fold<double>(0, (s, r) => s + (r.amount ?? 0));
-    final unknown = rows.where((r) => r.amount == null).length;
-    return [
-      '${rows.length} · ${money(total)}',
-      if (unknown > 0) '$unknown without an amount',
-    ].join(' · ');
-  }
-
-  static String _when(SessionRow r) => switch (r.session.state) {
-    ClientJobState.upcoming => 'Upcoming',
-    ClientJobState.inProgress => 'In progress',
-    ClientJobState.completed => 'Done',
-  };
-
-  static String _details(SessionRow r) {
-    final t = r.session.time;
-    final b = r.billing;
-    return [
-      if (b.status == BillingStatus.paid) ...[
-        if (b.method != null) b.method!.label,
-        if (b.paidOn != null) 'paid ${formatShortDate(b.paidOn!)}',
-      ] else ...[
-        _when(r),
-        if (t != null) formatHours(t),
-        if (b.link != null)
-          'Stripe link sent ${formatShortDate(b.link!.createdOn)}',
-      ],
-    ].join(' · ');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    Widget section(
-      String title,
-      List<SessionRow> rows,
-      String empty, {
-      required BillingStatus status,
-    }) {
-      final c = billingColors(status, theme.colorScheme);
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: c.bg,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    title,
-                    style: theme.textTheme.titleSmall?.copyWith(color: c.fg),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Flexible(
-                  child: Text(
-                    _sum(rows),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            _LedgerTable(
-              headers: const ['Date', 'Client', 'Session', 'Amount'],
-              empty: empty,
-              rows: [
-                for (final r in rows)
-                  (
-                    cells: [
-                      formatShortDate(r.session.start),
-                      r.client.name,
-                      _details(r),
-                      r.amount == null ? '—' : money(r.amount!),
-                    ],
-                    onTap: () => onTap(r),
-                    onName: () => onOpenClient(r),
-                    action: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'Session details',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.info_outline, size: 20),
-                          onPressed: () => onDetails(r),
-                        ),
-                        if (r.status != BillingStatus.paid)
-                          TextButton.icon(
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            icon: const Icon(Icons.send_outlined, size: 18),
-                            label: Text(
-                              r.status == BillingStatus.billed
-                                  ? 'Resend'
-                                  : 'Send bill',
-                            ),
-                            onPressed: () => onSendBill(r),
-                          ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        section(
-          'Need to bill',
-          toBill,
-          'Nothing to bill. Every session is billed or paid.',
-          status: BillingStatus.needToBill,
-        ),
-        section(
-          'Billed, not paid',
-          billed,
-          'Nothing waiting on payment.',
-          status: BillingStatus.billed,
-        ),
-        section(
-          'Paid in $year',
-          paid,
-          'No sessions paid in $year yet.',
-          status: BillingStatus.paid,
-        ),
-      ],
-    );
-  }
-}
-
-/// A name that opens something (e.g. the client's page) when tapped.
-class _NameCell extends StatelessWidget {
-  const _NameCell(this.name, {this.onTap});
-
-  final String name;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    if (onTap == null) return Text(name);
-    final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(4),
-      child: Text(
-        name,
-        style: TextStyle(
-          color: scheme.primary,
-          decoration: TextDecoration.underline,
-          decorationColor: scheme.primary.withValues(alpha: 0.5),
-        ),
-      ),
-    );
-  }
-}
-
 class _PaymentTable extends StatelessWidget {
   const _PaymentTable({required this.payments, required this.onTap});
 
@@ -672,7 +306,7 @@ class _PaymentTable extends StatelessWidget {
   final void Function(LedgerPayment p) onTap;
 
   @override
-  Widget build(BuildContext context) => _LedgerTable(
+  Widget build(BuildContext context) => LedgerTable(
     headers: const ['Date', 'From', 'For', 'Source', 'Method', 'Amount'],
     empty:
         'No payments this year. Sessions marked paid on a client\'s page, '
@@ -703,7 +337,7 @@ class _ExpenseTable extends StatelessWidget {
   final void Function(Expense e) onTap;
 
   @override
-  Widget build(BuildContext context) => _LedgerTable(
+  Widget build(BuildContext context) => LedgerTable(
     headers: const ['Date', 'Paid to', 'Category', 'Paid with', 'Amount'],
     empty: 'No expenses this year. Add business expenses as they happen.',
     rows: [
