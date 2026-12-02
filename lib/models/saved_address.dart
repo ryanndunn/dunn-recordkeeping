@@ -87,6 +87,68 @@ class ScheduledJob {
 const normalSiteMeters = 150.0;
 const largeSiteMeters = 300.0;
 
+/// Corrections to one session, made on its details page. Null fields
+/// keep what was recorded (or booked).
+class SessionEdit {
+  const SessionEdit({
+    this.start,
+    this.end,
+    this.time,
+    this.miles,
+    this.notes = '',
+  });
+
+  /// When the session with the client started and ended.
+  final DateTime? start;
+  final DateTime? end;
+
+  /// The time to bill.
+  final Duration? time;
+
+  /// All the driving for it.
+  final double? miles;
+  final String notes;
+
+  bool get isEmpty =>
+      start == null &&
+      end == null &&
+      time == null &&
+      miles == null &&
+      notes.isEmpty;
+
+  Map<String, dynamic> toJson() => {
+    if (start != null) 'start': start!.toIso8601String(),
+    if (end != null) 'end': end!.toIso8601String(),
+    if (time != null) 'minutes': time!.inMinutes,
+    if (miles != null) 'miles': miles,
+    if (notes.isNotEmpty) 'notes': notes,
+  };
+
+  factory SessionEdit.fromJson(Map<String, dynamic> json) => SessionEdit(
+    start: json['start'] == null
+        ? null
+        : DateTime.parse(json['start'] as String),
+    end: json['end'] == null ? null : DateTime.parse(json['end'] as String),
+    time: json['minutes'] == null
+        ? null
+        : Duration(minutes: (json['minutes'] as num).toInt()),
+    miles: (json['miles'] as num?)?.toDouble(),
+    notes: json['notes'] as String? ?? '',
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is SessionEdit &&
+      other.start == start &&
+      other.end == end &&
+      other.time == time &&
+      other.miles == miles &&
+      other.notes == notes;
+
+  @override
+  int get hashCode => Object.hash(start, end, time, miles, notes);
+}
+
 class ClientLocation {
   const ClientLocation({
     required this.id,
@@ -218,9 +280,11 @@ class SavedAddress {
     this.largeSite = false,
     this.locations = const [],
     this.contacts = const [],
+    this.contactName = '',
     this.contactLabel = '',
     this.primarySigns = true,
     this.billing = const {},
+    this.sessionEdits = const {},
     this.hourlyRate = defaultHourlyRate,
     this.policiesSignedOn,
     this.consultationOn,
@@ -260,6 +324,14 @@ class SavedAddress {
   /// Other people to reach about the client (and who may pay).
   final List<ClientContact> contacts;
 
+  /// The main contact's name: the person you deal with, e.g. the owner
+  /// when the client is a business. Empty: the client's [name] (a client
+  /// who is a person, or one saved before contacts had their own names).
+  final String contactName;
+
+  /// The main contact's name, as shown and matched.
+  String get primaryName => contactName.isEmpty ? name : contactName;
+
   /// The label on the client's own contact details (empty: "Primary").
   final String contactLabel;
 
@@ -279,7 +351,7 @@ class SavedAddress {
   ClientContact get primaryContact => ClientContact(
     id: primaryContactId,
     signsPolicies: primarySigns,
-    name: name,
+    name: primaryName,
     phone: phone,
     email: email,
     label: contactLabel.isEmpty ? 'Primary' : contactLabel,
@@ -290,6 +362,9 @@ class SavedAddress {
   /// Billing status of each session, by session key (see
   /// `ClientJobEntry.billingKeys`).
   final Map<String, SessionBilling> billing;
+
+  /// Corrections to sessions, by session key (like [billing]).
+  final Map<String, SessionEdit> sessionEdits;
 
   /// What this client pays per hour, in dollars.
   final double hourlyRate;
@@ -387,9 +462,11 @@ class SavedAddress {
       largeSite: first.large,
       locations: addresses.skip(1).toList(),
       contacts: contacts,
+      contactName: contactName,
       contactLabel: contactLabel,
       primarySigns: primarySigns,
       billing: billing,
+      sessionEdits: sessionEdits,
       hourlyRate: hourlyRate,
       policiesSignedOn: policiesSignedOn,
       consultationOn: consultationOn,
@@ -412,9 +489,11 @@ class SavedAddress {
     bool? largeSite,
     List<ClientLocation>? locations,
     List<ClientContact>? contacts,
+    String? contactName,
     String? contactLabel,
     bool? primarySigns,
     Map<String, SessionBilling>? billing,
+    Map<String, SessionEdit>? sessionEdits,
     double? hourlyRate,
     DateTime? policiesSignedOn,
     bool clearPoliciesSigned = false,
@@ -437,9 +516,11 @@ class SavedAddress {
     largeSite: largeSite ?? this.largeSite,
     locations: locations ?? this.locations,
     contacts: contacts ?? this.contacts,
+    contactName: contactName ?? this.contactName,
     contactLabel: contactLabel ?? this.contactLabel,
     primarySigns: primarySigns ?? this.primarySigns,
     billing: billing ?? this.billing,
+    sessionEdits: sessionEdits ?? this.sessionEdits,
     hourlyRate: hourlyRate ?? this.hourlyRate,
     policiesSignedOn: clearPoliciesSigned
         ? null
@@ -469,10 +550,15 @@ class SavedAddress {
     if (locations.isNotEmpty)
       'locations': [for (final l in locations) l.toJson()],
     if (contacts.isNotEmpty) 'contacts': [for (final c in contacts) c.toJson()],
+    if (contactName.isNotEmpty) 'contactName': contactName,
     if (contactLabel.isNotEmpty) 'contactLabel': contactLabel,
     if (!primarySigns) 'primarySigns': false,
     if (billing.isNotEmpty)
       'billing': {for (final e in billing.entries) e.key: e.value.toJson()},
+    if (sessionEdits.isNotEmpty)
+      'sessionEdits': {
+        for (final e in sessionEdits.entries) e.key: e.value.toJson(),
+      },
     // Left out at the default, so clients saved before rates existed
     // sync unchanged.
     if (hourlyRate != defaultHourlyRate) 'hourlyRate': hourlyRate,
@@ -507,12 +593,19 @@ class SavedAddress {
       for (final c in (json['contacts'] as List?) ?? const [])
         ClientContact.fromJson(c as Map<String, dynamic>),
     ],
+    contactName: json['contactName'] as String? ?? '',
     contactLabel: json['contactLabel'] as String? ?? '',
     primarySigns: json['primarySigns'] as bool? ?? true,
     billing: {
       for (final e
           in ((json['billing'] as Map<String, dynamic>?) ?? const {}).entries)
         e.key: SessionBilling.fromJson(e.value as Map<String, dynamic>),
+    },
+    sessionEdits: {
+      for (final e
+          in ((json['sessionEdits'] as Map<String, dynamic>?) ?? const {})
+              .entries)
+        e.key: SessionEdit.fromJson(e.value as Map<String, dynamic>),
     },
     hourlyRate: (json['hourlyRate'] as num?)?.toDouble() ?? defaultHourlyRate,
     policiesSignedOn: json['policiesSignedOn'] == null

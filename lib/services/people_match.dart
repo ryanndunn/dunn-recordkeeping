@@ -38,10 +38,45 @@ bool sameName(String typed, String name) {
   if (name.trim().isEmpty) return null;
   final hits = [
     for (final c in clients) ...[
-      if (sameName(name, c.name)) (client: c, contactId: null),
+      // The client (a person, or a business by its name) or their main
+      // contact.
+      if (sameName(name, c.name) || sameName(name, c.primaryName))
+        (client: c, contactId: null),
       for (final p in c.contacts)
         if (sameName(name, p.name)) (client: c, contactId: p.id),
     ],
   ];
   return hits.isEmpty ? null : only(hits);
 }
+
+/// Who already has [email] among [clients] and their contacts, e.g.
+/// "Jane Smith" or "Sam Smith (Jane Smith's contact)", leaving out the
+/// person being edited: client [clientId] themself when [contactId] is
+/// [SavedAddress.primaryContactId], else their contact [contactId]. Null
+/// if no one else has it (or [email] is blank). Each email belongs to one
+/// person, so Stripe payments and signed forms find the right client.
+String? emailOwner(
+  List<SavedAddress> clients,
+  String email, {
+  String? clientId,
+  String? contactId,
+}) {
+  final e = email.trim().toLowerCase();
+  if (e.isEmpty) return null;
+  for (final c in clients) {
+    final self = c.id == clientId;
+    if (c.email.trim().toLowerCase() == e &&
+        !(self && contactId == SavedAddress.primaryContactId)) {
+      return c.name;
+    }
+    for (final p in c.contacts) {
+      if (p.email.trim().toLowerCase() == e && !(self && p.id == contactId)) {
+        return '${p.name} (${c.name}\'s contact)';
+      }
+    }
+  }
+  return null;
+}
+
+/// The message for an email [owner] already has.
+String emailTakenMessage(String owner) => 'Already used by $owner';

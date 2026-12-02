@@ -113,6 +113,7 @@ class _LogTripScreenState extends ConsumerState<LogTripScreen> {
               place: input.place,
               email: input.email,
               phone: input.phone,
+              contactName: input.contactName,
             );
         await _logTo(created.toPlace());
     }

@@ -1,11 +1,23 @@
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/place.dart';
 import '../models/saved_address.dart';
+import '../services/client_list.dart';
+import '../services/people_match.dart';
+import '../state/providers.dart';
 import 'address_search_field.dart';
 
-typedef ClientInput = ({String name, String email, String phone, Place place});
+/// [contactName] is the main contact (the person you deal with), if not
+/// [name] itself, e.g. a business's owner.
+typedef ClientInput = ({
+  String name,
+  String contactName,
+  String email,
+  String phone,
+  Place place,
+});
 
 /// Asks for a client's name, Google-verified address, phone and email.
 /// Returns null if cancelled.
@@ -40,7 +52,7 @@ Future<ClientInput?> showClientDialog(
 bool looksLikeEmail(String s) =>
     RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(s.trim());
 
-class _ClientDialog extends StatefulWidget {
+class _ClientDialog extends ConsumerStatefulWidget {
   const _ClientDialog({
     required this.title,
     required this.client,
@@ -56,16 +68,19 @@ class _ClientDialog extends StatefulWidget {
   final String saveLabel;
 
   @override
-  State<_ClientDialog> createState() => _ClientDialogState();
+  ConsumerState<_ClientDialog> createState() => _ClientDialogState();
 }
 
-class _ClientDialogState extends State<_ClientDialog> {
+class _ClientDialogState extends ConsumerState<_ClientDialog> {
   late final _name = TextEditingController(
     text:
         widget.client?.name ??
         widget.prefill?.name ??
         widget.initialPlace?.label ??
         '',
+  );
+  late final _contact = TextEditingController(
+    text: widget.client?.contactName ?? '',
   );
   late final _phone = TextEditingController(
     text: widget.client?.phone ?? widget.prefill?.phone ?? '',
@@ -76,8 +91,8 @@ class _ClientDialogState extends State<_ClientDialog> {
   late Place? _picked = widget.initialPlace?.placeId != null
       ? widget.initialPlace
       : null;
-  bool _nameError = false;
-  bool _emailError = false;
+  String? _nameError;
+  String? _emailError;
 
   bool get _unverifiedOriginal =>
       widget.initialPlace != null && widget.initialPlace!.placeId == null;
@@ -85,6 +100,7 @@ class _ClientDialogState extends State<_ClientDialog> {
   @override
   void dispose() {
     _name.dispose();
+    _contact.dispose();
     _phone.dispose();
     _email.dispose();
     super.dispose();
@@ -102,12 +118,33 @@ class _ClientDialogState extends State<_ClientDialog> {
     final name = _name.text.trim();
     final email = _email.text.trim();
     setState(() {
-      _nameError = name.isEmpty;
-      _emailError = email.isNotEmpty && !looksLikeEmail(email);
+      final same = clientNamed(
+        ref.read(addressesProvider),
+        name,
+        exceptId: widget.client?.id,
+      );
+      _nameError = name.isEmpty
+          ? 'Required'
+          : same != null
+          ? nameTakenMessage(same)
+          : null;
+      final owner = emailOwner(
+        ref.read(addressesProvider),
+        email,
+        clientId: widget.client?.id,
+        contactId: SavedAddress.primaryContactId,
+      );
+      _emailError = email.isNotEmpty && !looksLikeEmail(email)
+          ? 'Check the email address'
+          : owner != null
+          ? emailTakenMessage(owner)
+          : null;
     });
-    if (_nameError || _emailError || _picked == null) return;
+    if (_nameError != null || _emailError != null || _picked == null) return;
+    final contact = _contact.text.trim();
     Navigator.of(context).pop((
       name: name,
+      contactName: contact == name ? '' : contact,
       email: email,
       phone: _phone.text.trim(),
       place: _picked!,
@@ -132,14 +169,28 @@ class _ClientDialogState extends State<_ClientDialog> {
                 textCapitalization: TextCapitalization.words,
                 textInputAction: TextInputAction.next,
                 decoration: InputDecoration(
-                  labelText: 'Name',
-                  hintText: 'e.g. Jane Smith',
-                  prefixIcon: const Icon(Icons.person_outline),
-                  errorText: _nameError ? 'Required' : null,
+                  labelText: 'Client name',
+                  hintText: 'A person, family or business',
+                  prefixIcon: const Icon(Icons.badge_outlined),
+                  errorText: _nameError,
                 ),
                 onChanged: (_) {
-                  if (_nameError) setState(() => _nameError = false);
+                  if (_nameError != null) setState(() => _nameError = null);
                 },
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _contact,
+                textCapitalization: TextCapitalization.words,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: 'Main contact (optional)',
+                  hintText: 'e.g. the owner, for a business',
+                  helperText:
+                      'The person you deal with. Leave blank if '
+                      'it\'s the client.',
+                  prefixIcon: Icon(Icons.person_outline),
+                ),
               ),
               const SizedBox(height: 16),
               AddressSearchField(
@@ -201,10 +252,10 @@ class _ClientDialogState extends State<_ClientDialog> {
                 decoration: InputDecoration(
                   labelText: 'Email (optional)',
                   prefixIcon: const Icon(Icons.email_outlined),
-                  errorText: _emailError ? 'Check the email address' : null,
+                  errorText: _emailError,
                 ),
                 onChanged: (_) {
-                  if (_emailError) setState(() => _emailError = false);
+                  if (_emailError != null) setState(() => _emailError = null);
                 },
                 onSubmitted: (_) => _submit(),
               ),

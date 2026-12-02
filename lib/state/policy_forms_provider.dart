@@ -73,7 +73,10 @@ class PolicySignaturesNotifier extends Notifier<List<PolicySignature>> {
       final contact = ClientContact(
         id: const Uuid().v4(),
         name: sig.signedName,
-        email: sig.email,
+        // Each email belongs to one person; leave it off if taken.
+        email: emailOwner(ref.read(addressesProvider), sig.email) == null
+            ? sig.email
+            : '',
         label: sig.includesPayment ? 'Pays' : '',
         signsPolicies: true,
       );

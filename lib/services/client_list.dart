@@ -22,6 +22,7 @@ bool clientMatches(SavedAddress c, String query) {
   final words = q.split(RegExp(r'\s+'));
   final text = [
     c.name,
+    c.contactName,
     c.address,
     c.email,
     c.phone,
@@ -91,3 +92,26 @@ List<SavedAddress> sortClients(
 
   return [...clients]..sort(compare);
 }
+
+String _nameKey(String name) =>
+    name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+/// The client other than [exceptId] already named [name] (ignoring case
+/// and extra spaces), if any. Each client's name is different, since
+/// other places (the import, sessions on the spreadsheet) find clients by
+/// name.
+SavedAddress? clientNamed(
+  List<SavedAddress> clients,
+  String name, {
+  String? exceptId,
+}) {
+  final key = _nameKey(name);
+  if (key.isEmpty) return null;
+  return clients
+      .where((c) => c.id != exceptId && _nameKey(c.name) == key)
+      .firstOrNull;
+}
+
+/// The message for a name [other] already has.
+String nameTakenMessage(SavedAddress other) =>
+    'There\'s already a client named ${other.name}';

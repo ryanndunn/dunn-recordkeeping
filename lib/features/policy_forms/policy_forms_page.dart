@@ -172,7 +172,7 @@ Future<void> pickSignatureOwner(
 /// Who signed, for display: the client's name or the contact's (with
 /// their label).
 String signerName(SavedAddress client, String? contactId) {
-  if (contactId == null) return client.name;
+  if (contactId == null) return client.primaryName;
   final p = client.contacts.where((p) => p.id == contactId).firstOrNull;
   if (p == null) return 'A removed contact';
   final name = p.name.isEmpty ? p.email : p.name;

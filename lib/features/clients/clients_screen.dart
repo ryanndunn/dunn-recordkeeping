@@ -54,6 +54,7 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
           place: input.place,
           email: input.email,
           phone: input.phone,
+          contactName: input.contactName,
         );
   }
 
@@ -367,7 +368,13 @@ class _ClientTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final c = client;
-    final contact = [c.phone, c.email].where((s) => s.isNotEmpty).join(' · ');
+    // The main contact, when it's someone other than the client (a
+    // business's owner), then how to reach them.
+    final contact = [
+      if (c.primaryName != c.name) c.primaryName,
+      c.phone,
+      c.email,
+    ].where((s) => s.isNotEmpty).join(' · ');
     return ListTile(
       onTap: onTap,
       leading: c.isVerified

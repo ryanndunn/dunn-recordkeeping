@@ -2,7 +2,7 @@ import '../models/lead.dart' show parseFormTimestamp;
 import '../models/saved_address.dart';
 import 'people_match.dart';
 
-export 'people_match.dart' show matchPerson;
+export 'people_match.dart' show emailOwner, matchPerson;
 
 /// One response to a policies Google Form: someone agreeing to the
 /// policies by typing their name. Read from the form's responses tab in

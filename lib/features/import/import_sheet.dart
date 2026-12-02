@@ -148,6 +148,7 @@ class ClientIn {
   const ClientIn({
     required this.row,
     required this.name,
+    this.contactName = '',
     this.status = ClientStatus.active,
     this.rate = SavedAddress.defaultHourlyRate,
     this.email = '',
@@ -162,6 +163,9 @@ class ClientIn {
   });
   final int row;
   final String name;
+
+  /// The person you deal with, if not the client themself.
+  final String contactName;
   final ClientStatus status;
   final double rate;
   final String email;
@@ -402,6 +406,7 @@ ImportSheet parseImport(Map<String, List<SheetLine>> tabs) {
       ClientIn(
         row: r.row,
         name: name,
+        contactName: r.text('main contact'),
         status:
             r.pick('status', {
               for (final s in ClientStatus.values) ...{

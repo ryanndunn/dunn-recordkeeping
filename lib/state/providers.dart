@@ -181,10 +181,12 @@ class AddressesNotifier extends SyncedPlacesNotifier {
     required Place place,
     String email = '',
     String phone = '',
+    String contactName = '',
   }) => _insert(
     SavedAddress(
       id: _uuid.v4(),
       name: name.trim(),
+      contactName: contactName.trim(),
       address: place.address,
       email: email.trim(),
       phone: phone.trim(),

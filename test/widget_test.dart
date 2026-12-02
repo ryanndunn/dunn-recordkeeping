@@ -11,6 +11,8 @@ import 'package:mileage_log/services/google_account.dart';
 import 'package:mileage_log/services/google_calendar.dart';
 import 'package:mileage_log/state/calendar_provider.dart';
 import 'package:mileage_log/models/place.dart';
+import 'package:mileage_log/models/saved_address.dart';
+import 'package:mileage_log/services/people_match.dart';
 import 'package:mileage_log/services/distance_service.dart';
 import 'package:mileage_log/services/local_store.dart';
 import 'package:mileage_log/services/places_service.dart';
@@ -222,7 +224,7 @@ void main() {
     expect(find.text('New client'), findsOneWidget);
     expect(find.text(_elm.address), findsWidgets);
     await tester.enterText(
-      find.widgetWithText(TextField, 'Name'),
+      find.widgetWithText(TextField, 'Client name'),
       'Peoria Office',
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Save & log'));
@@ -354,7 +356,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(
-      find.widgetWithText(TextField, 'Name'),
+      find.widgetWithText(TextField, 'Client name'),
       'Jane Smith',
     );
     await searchIn(tester, find.widgetWithText(TextField, 'Address'), 'elm');
@@ -391,6 +393,90 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('(309) 555-0142\njane@example.com'), findsOneWidget);
     expect(find.text('Primary'), findsOneWidget);
+  });
+
+  testWidgets('a business client has a main contact with their own name', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpApp(tester, _savedPrefs);
+    await openClientsTab(tester);
+    await tester.tap(find.text('Add client'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Client name'),
+      'Acme Bakery',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Main contact (optional)'),
+      'Pat Owner',
+    );
+    await searchIn(tester, find.widgetWithText(TextField, 'Address'), 'elm');
+    await tester.tap(find.text('9 Elm St'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Email (optional)'),
+      'pat@example.com',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    // The list shows the business, then who you deal with.
+    expect(find.text('Acme Bakery'), findsOneWidget);
+    expect(find.textContaining('Pat Owner · pat@example.com'), findsOneWidget);
+
+    // On their page, Pat is the main contact.
+    await tester.tap(find.text('Acme Bakery'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pat Owner'), findsOneWidget);
+
+    // Renaming the business leaves Pat's name alone.
+    await tester.tap(find.byTooltip('Edit name'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Client name'),
+      'Acme Bakery & Cafe',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Acme Bakery & Cafe'), findsOneWidget);
+    expect(find.text('Pat Owner'), findsOneWidget);
+
+    // And renaming Pat leaves the business alone.
+    await tester.tap(find.text('Pat Owner'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Contact name'),
+      'Patricia Owner',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Patricia Owner'), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'Acme Bakery & Cafe'), findsOneWidget);
+  });
+
+  test('a person\'s name follows them until either is changed', () {
+    // Saved before contacts had their own names: the client is the person.
+    const jane = SavedAddress(id: 'j', name: 'Jane Smith', address: '1 A St');
+    expect(jane.primaryContact.name, 'Jane Smith');
+    final renamed = SavedAddress.fromJson(
+      jane.copyWith(contactName: 'Jane Smith', name: 'Smith Family').toJson(),
+    );
+    expect(renamed.name, 'Smith Family');
+    expect(renamed.primaryContact.name, 'Jane Smith');
+    expect(
+      matchPerson(email: '', name: 'Jane Smith', clients: [renamed])?.client,
+      renamed,
+      reason: 'found by the main contact\'s name',
+    );
+    expect(
+      matchPerson(email: '', name: 'Smith Family', clients: [renamed])?.client,
+      renamed,
+      reason: 'and by the client\'s',
+    );
   });
 
   testWidgets('the app opens on Clients', (tester) async {
@@ -469,11 +555,22 @@ void main() {
     expect(find.text('Pays'), findsOneWidget);
     expect(find.text('Primary'), findsNothing);
 
-    // Renaming updates the page and the list.
+    // Renaming updates the page and the list, but not to a name another
+    // client has.
     await tester.tap(find.byTooltip('Edit name'));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'Name'),
+      find.widgetWithText(TextField, 'Client name'),
+      'dentist ',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('There\'s already a client named Dentist'),
+      findsOneWidget,
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Client name'),
       'Main Clinic',
     );
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -587,7 +684,10 @@ void main() {
     await searchIn(tester, find.widgetWithText(TextField, 'Address'), 'elm');
     await tester.tap(find.text('9 Elm St'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Jane');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Client name'),
+      'Jane',
+    );
     await tester.tap(find.widgetWithText(FilledButton, 'Save'));
     await tester.pumpAndSettle();
     await chooseStatus(tester, 'New (1)');
@@ -1090,6 +1190,96 @@ void main() {
     expect(find.textContaining('To bill'), findsNothing);
   });
 
+  testWidgets('a session can be corrected on its details page', (tester) async {
+    tester.view.physicalSize = const Size(900, 2200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final prefs = {
+      ..._savedPrefs,
+      'addresses_v1': jsonEncode([
+        for (final c
+            in jsonDecode(_savedPrefs['addresses_v1']! as String) as List)
+          if ((c as Map<String, dynamic>)['id'] == 'c')
+            {
+              ...c,
+              'scheduled': [
+                {
+                  'id': 's1',
+                  'start': '2026-11-10T09:00:00',
+                  'end': '2026-11-10T12:00:00',
+                },
+              ],
+            }
+          else
+            c,
+      ]),
+    };
+    await pumpApp(tester, prefs, openLogTrip: false);
+    expect(find.text('To bill · \$225'), findsOneWidget);
+    await tester.tap(find.text('Clinic'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Details'));
+    await tester.tap(find.text('Details'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stops at clients'), findsNothing);
+    expect(find.text('Edit session'), findsNothing, reason: 'edited in place');
+
+    await tester.tap(find.byTooltip('Edit billed time'));
+    await tester.pumpAndSettle();
+    final billed = find.widgetWithText(TextField, 'Billed time, in hours');
+    await tester.enterText(billed, 'two');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Billed time should be hours, like 2.5 or 2:30.'),
+      findsOneWidget,
+    );
+    await tester.enterText(billed, '2:30');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('\$187.50'), findsWidgets, reason: '2.5 h at \$75');
+    expect(find.textContaining('(edited)'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Edit notes'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Notes'),
+      'Finished early',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Finished early'), findsOneWidget);
+
+    // Back to the booked time.
+    await tester.tap(find.byTooltip('Edit billed time'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use recorded'));
+    await tester.pumpAndSettle();
+    expect(find.text('\$225.00'), findsWidgets);
+    expect(find.textContaining('(edited)'), findsNothing);
+    expect(find.text('Finished early'), findsOneWidget, reason: 'kept');
+
+    // The status dropdown: Billed saves at once; Paid asks how.
+    await tester.tap(find.byTooltip('Change billing status'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Billed').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Resend bill'), findsOneWidget);
+    await tester.tap(find.byTooltip('Change billing status'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paid').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pick how it was paid.'), findsOneWidget);
+    await tester.tap(find.text('Zelle'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Zelle'), findsOneWidget);
+    expect(find.text('Resend bill'), findsNothing, reason: 'paid');
+  });
+
   testWidgets('a paid session and an added expense show in Payments', (
     tester,
   ) async {
@@ -1156,7 +1346,7 @@ void main() {
     expect(find.text('9:00 AM – 12:00 PM'), findsOneWidget, reason: 'booked');
     expect(find.text('Zelle'), findsOneWidget);
     expect(find.text('Paid on'), findsOneWidget);
-    expect(find.text('Edit billing'), findsOneWidget);
+    expect(find.byTooltip('Change billing status'), findsOneWidget);
     expect(find.text('Send bill'), findsNothing, reason: 'already paid');
     await goBack(tester);
 

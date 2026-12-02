@@ -359,16 +359,16 @@ JobSummary summarizeJob(Job job, List<Trip> trips, DateTime now) {
   // client arrives at the stop that ended it (its last activity).
   final last = job.lastActivity;
   final until = last != null && last.isAfter(end) ? last : end;
-  var drive = 0.0;
-  for (final t in trips) {
-    if (!t.date.isBefore(job.start) && !t.date.isAfter(until)) {
-      drive += t.miles;
-    }
-  }
+  final drives = [
+    for (final t in trips)
+      if (!t.date.isBefore(job.start) && !t.date.isAfter(until)) t,
+  ]..sort((a, b) => a.date.compareTo(b.date));
+  final drive = drives.fold<double>(0, (sum, t) => sum + t.miles);
   return JobSummary(
     job,
     miles: jobMiles(job.copyWith(end: end), trips),
     stops: [for (final t in during) t.to],
     driveMiles: (drive * 10).round() / 10,
+    drives: drives,
   );
 }

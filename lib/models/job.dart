@@ -1,4 +1,5 @@
 import 'place.dart';
+import 'trip.dart';
 
 /// Time at one client during a session: arrived, and left (null while
 /// there).
@@ -198,6 +199,7 @@ class JobSummary {
     required this.miles,
     required this.stops,
     double? driveMiles,
+    this.drives = const [],
   }) : driveMiles = driveMiles ?? miles;
 
   final Job job;
@@ -211,6 +213,11 @@ class JobSummary {
 
   /// Where each drive during the job went, in order.
   final List<Place> stops;
+
+  /// Each drive for it, in order: to the first client, between stops, and
+  /// away from the last client. Empty for sessions shared by older app
+  /// versions (which sent only [stops] and [driveMiles]).
+  final List<Trip> drives;
 
   /// The newest moment in the job, so a change reaches the other device.
   DateTime get changedAt {
@@ -226,6 +233,8 @@ class JobSummary {
     'miles': miles,
     'driveMiles': driveMiles,
     'stops': [for (final p in stops) p.toJson()],
+    if (drives.isNotEmpty)
+      'drives': [for (final t in drives) t.toJson()..remove('synced')],
   };
 
   factory JobSummary.fromJson(Map<String, dynamic> json) => JobSummary(
@@ -235,6 +244,10 @@ class JobSummary {
     stops: [
       for (final p in (json['stops'] as List?) ?? const [])
         Place.fromJson(p as Map<String, dynamic>),
+    ],
+    drives: [
+      for (final t in (json['drives'] as List?) ?? const [])
+        Trip.fromJson(t as Map<String, dynamic>),
     ],
   );
 }

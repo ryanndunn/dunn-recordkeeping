@@ -89,6 +89,31 @@ Future<ImportPlan> planImport({
   final clients = <SavedAddress>[];
   final today = DateTime(now.year, now.month, now.day);
 
+  // Each email belongs to one person, so payments and signed forms find
+  // the right client. Repeats are left off, and listed.
+  final taken = <String, String>{
+    for (final c in existingClients) ...{
+      if (c.email.trim().isNotEmpty) c.email.trim().toLowerCase(): c.name,
+      for (final p in c.contacts)
+        if (p.email.trim().isNotEmpty)
+          p.email.trim().toLowerCase(): '${p.name} (${c.name}\'s contact)',
+    },
+  };
+  String keepEmail(String email, String who, String row) {
+    final e = email.trim().toLowerCase();
+    if (e.isEmpty) return '';
+    final owner = taken[e];
+    if (owner != null) {
+      problems.add(
+        '$row: $email is already used by $owner, so it was left off. '
+        'Each email can belong to only one person.',
+      );
+      return '';
+    }
+    taken[e] = who;
+    return email.trim();
+  }
+
   for (final c in sheet.clients) {
     if (have.contains(c.name.toLowerCase())) {
       already.add(c.name);
@@ -184,7 +209,12 @@ Future<ImportPlan> planImport({
         placeId: main?.placeId,
         lat: main?.lat,
         lng: main?.lng,
-        email: c.email,
+        contactName: c.contactName == c.name ? '' : c.contactName,
+        email: keepEmail(
+          c.email,
+          c.contactName.isEmpty ? c.name : c.contactName,
+          'Clients row ${c.row}',
+        ),
         phone: c.phone,
         addressLabel: c.addressLabel,
         largeSite: c.large,
@@ -195,7 +225,11 @@ Future<ImportPlan> planImport({
               id: newId(),
               name: p.name,
               phone: p.phone,
-              email: p.email,
+              email: keepEmail(
+                p.email,
+                '${p.name} (${c.name}\'s contact)',
+                'Other contacts row ${p.row}',
+              ),
               label: p.who,
               signsPolicies: p.signs,
             ),

@@ -67,6 +67,7 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
       place: input.place,
       email: input.email,
       phone: input.phone,
+      contactName: input.contactName,
     );
     await clients.replace(
       added.copyWith(notes: lead.notesForClient(formatShortDate)),

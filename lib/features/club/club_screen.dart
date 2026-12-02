@@ -74,6 +74,7 @@ class _ClubScreenState extends ConsumerState<ClubScreen> {
       place: input.place,
       email: input.email,
       phone: input.phone,
+      contactName: input.contactName,
     );
     final joined = m.joined;
     await clients.replace(

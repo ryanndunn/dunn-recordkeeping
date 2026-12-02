@@ -6,6 +6,57 @@ import 'start_point.dart';
 
 enum ClientJobState { upcoming, inProgress, completed }
 
+/// What a drive was to a client's session.
+enum DriveLeg {
+  /// To their first address.
+  there('There'),
+
+  /// From one of their addresses to another.
+  between('Between their addresses'),
+
+  /// To or from another stop while with them (a donation center, say).
+  during('During the session'),
+
+  /// Away from their last address.
+  back('Back');
+
+  const DriveLeg(this.label);
+  final String label;
+}
+
+class SessionDrive {
+  const SessionDrive(this.leg, this.trip);
+  final DriveLeg leg;
+  final Trip trip;
+}
+
+/// The drives in [drives] (in order) that belong to one client's session,
+/// where [isClient] says whether a place is one of their addresses: the
+/// drive there, any between their addresses or to other stops while with
+/// them, and the drive away from their last address.
+List<SessionDrive> clientDrives(
+  List<Trip> drives,
+  bool Function(Place place) isClient,
+) {
+  final first = drives.indexWhere((t) => isClient(t.to));
+  if (first < 0) return const [];
+  final last = drives.lastIndexWhere((t) => isClient(t.from));
+  final out = <SessionDrive>[];
+  for (var i = first; i <= (last < first ? first : last); i++) {
+    final t = drives[i];
+    final from = isClient(t.from), to = isClient(t.to);
+    final leg = from && to
+        ? DriveLeg.between
+        : !from && to && i == first
+        ? DriveLeg.there
+        : from && !to && i == last
+        ? DriveLeg.back
+        : DriveLeg.during;
+    out.add(SessionDrive(leg, t));
+  }
+  return out;
+}
+
 /// One job on a client's page: booked ahead (upcoming), running now, or
 /// done.
 class ClientJobEntry {
@@ -21,6 +72,10 @@ class ClientJobEntry {
     this.places = const [],
     this.timeTracked = true,
     this.withClient,
+    this.drives = const [],
+    this.edit,
+    this.recorded,
+    this.day,
   }) : driveMiles = driveMiles ?? miles;
 
   final ClientJobState state;
@@ -55,6 +110,22 @@ class ClientJobEntry {
   /// recorded before visits were kept, the whole session.
   final Duration? withClient;
 
+  /// This session's drives, each with what it was to the session.
+  final List<SessionDrive> drives;
+
+  /// Corrections made on the details page, if any.
+  final SessionEdit? edit;
+
+  /// The session as recorded (or booked), before [edit].
+  final ClientJobEntry? recorded;
+
+  /// The day its billing is filed under when it has no booking or
+  /// recording (the day of the trips), if not [start]'s.
+  final DateTime? day;
+
+  /// Notes added on the details page.
+  String get notes => edit?.notes ?? '';
+
   Duration? get duration => end?.difference(start);
 
   /// Keys this session's billing may be saved under, the one to save
@@ -63,11 +134,40 @@ class ClientJobEntry {
     if (scheduled != null) scheduled!.id,
     if (job != null) job!.id,
     if (scheduled == null && job == null)
-      'day:${start.year}-${start.month}-${start.day}',
+      'day:${(day ?? start).year}-${(day ?? start).month}-${(day ?? start).day}',
   ];
 
-  /// Time with the client: as recorded, else as booked.
-  Duration? get time => withClient ?? scheduled?.duration;
+  /// Time with the client: as corrected, as recorded, else as booked.
+  Duration? get time => edit?.time ?? withClient ?? scheduled?.duration;
+
+  /// True if [edit] changes the time billed.
+  bool get timeEdited =>
+      edit != null &&
+      (edit!.time != null || edit!.start != null || edit!.end != null);
+
+  /// This session with [e] applied (the recorded one kept in [recorded]).
+  ClientJobEntry withEdit(SessionEdit e) {
+    final s = e.start ?? start;
+    final f = e.end ?? end;
+    final retimed = (e.start != null || e.end != null) && f != null;
+    return ClientJobEntry(
+      state: state,
+      start: s,
+      end: f,
+      job: job,
+      scheduled: scheduled,
+      miles: miles,
+      driveMiles: e.miles ?? driveMiles,
+      otherClients: otherClients,
+      places: places,
+      timeTracked: timeTracked,
+      withClient: retimed && !f.isBefore(s) ? f.difference(s) : withClient,
+      drives: drives,
+      edit: e,
+      recorded: this,
+      day: day ?? start,
+    );
+  }
 
   /// Scheduled, but no trip to the client was recorded that day.
   bool get noTrips => job == null && timeTracked && scheduled != null;
@@ -97,6 +197,7 @@ List<ClientJobEntry> clientJobs({
   }
 
   (bool, String?) visit(Trip t) => visitPlace(t.to);
+  bool isClient(Place p) => visitPlace(p).$1;
 
   final toClient = [
     for (final t in trips)
@@ -125,18 +226,27 @@ List<ClientJobEntry> clientJobs({
         if (visitPlace(p).$1) p,
     ];
     if (here.isEmpty) continue;
+    // This client's part: from arriving at their first address to leaving
+    // their last.
+    final mine = [
+      for (final v in job.visits)
+        if (v.isTo(client.name)) v,
+    ];
+    final drives = clientDrives(summary.drives, isClient);
     entries.add(
       ClientJobEntry(
         state: running ? ClientJobState.inProgress : ClientJobState.completed,
-        start: job.start,
-        end: running ? null : end,
+        start: mine.isEmpty ? job.start : mine.first.arrived,
+        end: running ? null : (mine.isEmpty ? end : mine.last.left ?? end),
         job: job,
         withClient:
             job.timeWith(client.name, now) ??
             (running ? now : end).difference(job.start),
         scheduled: takeBooking(job.start),
         miles: summary.miles,
-        driveMiles: summary.driveMiles,
+        // Older app versions shared only the whole session's miles.
+        driveMiles: drives.isEmpty ? summary.driveMiles : _total(drives),
+        drives: drives,
         otherClients: [
           for (final c in job.clients)
             if (c != client.name && !c.startsWith('${client.name} (')) c,
@@ -157,10 +267,19 @@ List<ClientJobEntry> clientJobs({
     (byDay[DateTime(l.year, l.month, l.day)] ??= []).add(t);
   }
   for (final e in byDay.entries) {
+    final drives = clientDrives(
+      [
+        for (final t in trips)
+          if (isSameDay(t.date.toLocal(), e.key)) t,
+      ]..sort((a, b) => a.date.compareTo(b.date)),
+      isClient,
+    );
     entries.add(
       ClientJobEntry(
         state: ClientJobState.completed,
         start: e.key,
+        drives: drives,
+        driveMiles: drives.isEmpty ? null : _total(drives),
         scheduled: takeBooking(e.key),
         miles:
             (e.value.fold<double>(0, (sum, t) => sum + t.miles) * 10).round() /
@@ -186,6 +305,19 @@ List<ClientJobEntry> clientJobs({
         scheduled: b,
       ),
     );
+  }
+
+  // Corrections made on the details page.
+  for (var i = 0; i < entries.length; i++) {
+    final e = entries[i];
+    if (e.state == ClientJobState.upcoming) continue;
+    for (final k in e.billingKeys) {
+      final fix = client.sessionEdits[k];
+      if (fix != null) {
+        entries[i] = e.withEdit(fix);
+        break;
+      }
+    }
   }
 
   int order(ClientJobEntry e) => e.state.index;
@@ -215,6 +347,10 @@ double? sessionAmount(SavedAddress client, ClientJobEntry e) {
   final paid = billingFor(client, e);
   if (paid.status == BillingStatus.paid && paid.amount != null) {
     return paid.amount;
+  }
+  // Corrected on the details page: the corrected time.
+  if (e.timeEdited && e.time != null) {
+    return (e.time!.inMinutes / 60 * client.hourlyRate * 100).round() / 100;
   }
   final booked = e.scheduled?.billFor(client.hourlyRate);
   if (booked != null) return booked;
@@ -285,3 +421,6 @@ List<SessionRow> allSessions({
   });
   return rows;
 }
+
+double _total(List<SessionDrive> drives) =>
+    (drives.fold<double>(0, (sum, d) => sum + d.trip.miles) * 10).round() / 10;

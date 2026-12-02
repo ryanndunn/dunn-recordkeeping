@@ -16,6 +16,8 @@ import '../../widgets/client_dialog.dart' show looksLikeEmail;
 import '../../widgets/page_body.dart';
 import '../../widgets/payment_fields.dart';
 import '../../services/client_jobs.dart';
+import '../../services/client_list.dart' show clientNamed, nameTakenMessage;
+import '../../services/people_match.dart' show emailOwner, emailTakenMessage;
 import '../../services/policy_forms.dart' show PolicyProgress;
 import '../../state/policy_forms_provider.dart';
 import '../payments/send_bill_dialog.dart';
@@ -402,7 +404,17 @@ class _ClientDetails extends ConsumerWidget {
           key: ValueKey('header-${c.id}'),
           client: c,
           onStatus: (next) => save((x) => withStatus(x, next, now)),
-          onRename: (name) => save((x) => x.copyWith(name: name)),
+          nameError: (name) => switch (clientNamed(
+            ref.read(addressesProvider),
+            name,
+            exceptId: c.id,
+          )) {
+            final other? => nameTakenMessage(other),
+            null => null,
+          },
+          // The main contact keeps their name (the client is a label).
+          onRename: (name) =>
+              save((x) => x.copyWith(name: name, contactName: x.primaryName)),
         ),
         const SizedBox(height: 16),
         _ContactButtons(client: c),
@@ -422,13 +434,14 @@ class _ClientDetails extends ConsumerWidget {
             children: [
               // The client themself, then anyone else.
               _ContactRow(
+                clientId: c.id,
                 key: ValueKey('contact-primary-${c.id}'),
                 contact: c.primaryContact,
                 policyNote: policyNote(null),
                 onSave: (updated) async {
                   await save(
                     (x) => x.copyWith(
-                      name: updated.name,
+                      contactName: updated.name,
                       phone: updated.phone,
                       email: updated.email,
                       // "Primary" is the default, so it isn't stored.
@@ -444,6 +457,7 @@ class _ClientDetails extends ConsumerWidget {
               for (final p in c.contacts) ...[
                 const Divider(height: 1),
                 _ContactRow(
+                  clientId: c.id,
                   key: ValueKey('contact-${p.id}'),
                   contact: p,
                   policyNote: policyNote(p.id),
@@ -460,6 +474,7 @@ class _ClientDetails extends ConsumerWidget {
               ],
               const Divider(height: 1),
               _AddContact(
+                clientId: c.id,
                 key: ValueKey('add-contact-${c.id}'),
                 onAdd: (p) => saveContacts((all) => [...all, p]),
               ),
@@ -575,10 +590,14 @@ class _Header extends StatefulWidget {
     required this.client,
     required this.onStatus,
     required this.onRename,
+    required this.nameError,
   });
   final SavedAddress client;
   final void Function(ClientStatus next) onStatus;
   final Future<void> Function(String name) onRename;
+
+  /// Why [name] can't be used (another client has it), or null.
+  final String? Function(String name) nameError;
 
   @override
   State<_Header> createState() => _HeaderState();
@@ -587,6 +606,7 @@ class _Header extends StatefulWidget {
 class _HeaderState extends State<_Header> {
   final _name = TextEditingController();
   bool _editing = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -601,11 +621,17 @@ class _HeaderState extends State<_Header> {
       extentOffset: _name.text.length,
     );
     _editing = true;
+    _error = null;
   });
 
   Future<void> _submit() async {
     final v = _name.text.trim();
     if (v.isEmpty) return;
+    final error = widget.nameError(v);
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
     setState(() => _editing = false);
     if (v != widget.client.name) await widget.onRename(v);
   }
@@ -627,9 +653,13 @@ class _HeaderState extends State<_Header> {
               autofocus: true,
               textCapitalization: TextCapitalization.words,
               style: theme.textTheme.titleLarge,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
               decoration: InputDecoration(
-                labelText: 'Name',
+                labelText: 'Client name',
                 isDense: true,
+                errorText: _error,
                 suffixIcon: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -1208,12 +1238,14 @@ class _EditableTextState extends State<_EditableText> {
 class _ContactRow extends StatefulWidget {
   const _ContactRow({
     super.key,
+    required this.clientId,
     required this.contact,
     required this.onSave,
     this.onRemove,
     this.policyNote,
   });
 
+  final String clientId;
   final ClientContact contact;
   final Future<void> Function(ClientContact updated) onSave;
   final Future<void> Function()? onRemove;
@@ -1233,6 +1265,7 @@ class _ContactRowState extends State<_ContactRow> {
     final p = widget.contact;
     if (_editing) {
       return _ContactEditor(
+        clientId: widget.clientId,
         initial: p,
         onCancel: () => setState(() => _editing = false),
         onSave: (updated) async {
@@ -1337,7 +1370,9 @@ class _ContactRowState extends State<_ContactRow> {
 
 /// "Add a contact" button, which opens an empty editor.
 class _AddContact extends StatefulWidget {
-  const _AddContact({super.key, required this.onAdd});
+  const _AddContact({super.key, required this.clientId, required this.onAdd});
+
+  final String clientId;
 
   final Future<void> Function(ClientContact contact) onAdd;
 
@@ -1352,6 +1387,7 @@ class _AddContactState extends State<_AddContact> {
   Widget build(BuildContext context) {
     if (_adding) {
       return _ContactEditor(
+        clientId: widget.clientId,
         onCancel: () => setState(() => _adding = false),
         onSave: (p) async {
           setState(() => _adding = false);
@@ -1380,24 +1416,27 @@ const contactLabelSuggestions = [
 ];
 
 /// Name, label, phone and email for a contact.
-class _ContactEditor extends StatefulWidget {
+class _ContactEditor extends ConsumerStatefulWidget {
   const _ContactEditor({
+    required this.clientId,
     required this.onSave,
     required this.onCancel,
     this.onRemove,
     this.initial,
   });
 
+  /// Whose contact this is.
+  final String clientId;
   final ClientContact? initial;
   final Future<void> Function(ClientContact contact) onSave;
   final VoidCallback onCancel;
   final Future<void> Function()? onRemove;
 
   @override
-  State<_ContactEditor> createState() => _ContactEditorState();
+  ConsumerState<_ContactEditor> createState() => _ContactEditorState();
 }
 
-class _ContactEditorState extends State<_ContactEditor> {
+class _ContactEditorState extends ConsumerState<_ContactEditor> {
   late final _name = TextEditingController(text: widget.initial?.name ?? '');
   late final _phone = TextEditingController(text: widget.initial?.phone ?? '');
   late final _email = TextEditingController(text: widget.initial?.email ?? '');
@@ -1416,7 +1455,14 @@ class _ContactEditorState extends State<_ContactEditor> {
 
   void _save() {
     final email = _email.text.trim();
-    final error = _checkEmail(email);
+    final owner = emailOwner(
+      ref.read(addressesProvider),
+      email,
+      clientId: widget.clientId,
+      contactId: widget.initial?.id,
+    );
+    final error =
+        _checkEmail(email) ?? (owner == null ? null : emailTakenMessage(owner));
     if (error != null) {
       setState(() => _emailError = error);
       return;

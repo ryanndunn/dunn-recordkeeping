@@ -56,6 +56,21 @@ void main() {
     expect(parseSheetTime(0.5625), const Duration(hours: 13, minutes: 30));
   });
 
+  test('a business keeps its main contact; a person is their own', () async {
+    final sheet = ImportSheet()
+      ..clients.addAll(const [
+        ClientIn(row: 3, name: 'Acme Bakery', contactName: 'Pat Owner'),
+        ClientIn(row: 4, name: 'Jane Smith', contactName: 'Jane Smith'),
+        ClientIn(row: 5, name: 'Bob Jones'),
+      ]);
+    final p = await plan(sheet);
+    expect(
+      [for (final c in p.clients) c.primaryContact.name],
+      ['Pat Owner', 'Jane Smith', 'Bob Jones'],
+    );
+    expect(p.clients[1].contactName, '', reason: 'same as the client');
+  });
+
   group('a filled-in spreadsheet', () {
     late ImportSheet sheet;
     setUp(() {
