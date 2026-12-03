@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mileage_log/features/import/import_plan.dart';
 import 'package:mileage_log/features/import/import_sheet.dart';
+import 'package:mileage_log/models/club_member.dart';
 import 'package:mileage_log/models/money.dart';
 import 'package:mileage_log/models/place.dart';
 import 'package:mileage_log/models/saved_address.dart';
@@ -70,6 +71,83 @@ void main() {
     );
     expect(p.clients[1].contactName, '', reason: 'same as the client');
   });
+
+  test(
+    'club members: one per email, and ones already in the club kept',
+    () async {
+      final sheet = parseImport({
+        'Club members': const [
+          SheetLine(1, ['People in the Dunn Club']),
+          SheetLine(2, [
+            'Email *',
+            'Name',
+            'Phone',
+            'Joined',
+            'Mailing list',
+            'Notes',
+          ]),
+          SheetLine(3, ['pat@example.com', 'Example: Pat', null, null, 'Yes']),
+          SheetLine(4, [
+            'ann@example.com',
+            'Ann Lee',
+            '4105550100',
+            46280,
+            null,
+            'Webinar fan',
+          ]),
+          SheetLine(5, ['bo@example.com', 'Bo Ray', null, '9/30/2026', 'No']),
+          SheetLine(6, ['ANN@example.com', 'Ann again']),
+          SheetLine(7, ['not an email', 'Cy']),
+          SheetLine(8, ['old@example.com', 'Old Member']),
+        ],
+      });
+      expect(sheet.isEmpty, isFalse);
+      expect(sheet.members.map((m) => m.email), [
+        'ann@example.com',
+        'bo@example.com',
+        'old@example.com',
+      ]);
+      final ann = sheet.members.first;
+      expect(ann.phone, '4105550100');
+      expect(ann.joined, DateTime(2026, 9, 15));
+      expect(ann.mailingList, isTrue, reason: 'blank = Yes');
+      expect(ann.notes, 'Webinar fan');
+      expect(sheet.members[1].mailingList, isFalse);
+      expect(sheet.members[1].joined, DateTime(2026, 9, 30));
+      expect(sheet.problems, [
+        contains(
+          'Club members row 6: ANN@example.com is already on an earlier row',
+        ),
+        contains('Club members row 7: "not an email" isn\'t an email address'),
+      ]);
+
+      var n = 0;
+      final p = await planImport(
+        sheet: sheet,
+        existingClients: const [],
+        existingPayments: const [],
+        existingExpenses: const [],
+        existingTrips: const [],
+        existingMembers: const [
+          ClubMember(id: 'm1', email: 'Old@Example.com', name: 'Old Member'),
+        ],
+        home: home,
+        lookUp: (_) async => null,
+        measure: (_, _) async => 0,
+        now: DateTime(2026, 12, 1),
+        newId: () => 'id${n++}',
+      );
+      expect(p.members.map((m) => m.name), ['Ann Lee', 'Bo Ray']);
+      expect(p.members.first.id, isNotEmpty);
+      expect(p.isEmpty, isFalse);
+      expect(
+        p.problems,
+        contains(
+          contains('Club members row 8: old@example.com is already a member'),
+        ),
+      );
+    },
+  );
 
   group('a filled-in spreadsheet', () {
     late ImportSheet sheet;

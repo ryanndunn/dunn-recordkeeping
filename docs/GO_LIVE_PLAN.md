@@ -21,6 +21,7 @@ Each step says who does it: **You**, or **Claude** (ask in the Claude app). Tick
   - [ ] **Your calendar** has session dates, start times and hours, and sessions already booked.
   - [ ] **Mileage:** leave **Miles** blank. The app works out the driving distance. **From** and **To** can be `Home`, a client's name, or an address.
   - [ ] **Other income** and **Expenses** (optional).
+  - [ ] **Club members** (optional): one row per email, from the **Dunn Club form → Responses**. Members who are clients are linked by email. When the club form is linked later (step 12), anyone already imported isn't added twice.
   - [ ] Used Google Sheets? Download it: **File → Download → Microsoft Excel (.xlsx)**.
 
 - [ ] **3. Practice the import on the test account** · *You, on the Mac*

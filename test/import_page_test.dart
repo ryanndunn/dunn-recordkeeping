@@ -9,6 +9,7 @@ import 'package:mileage_log/models/place.dart';
 import 'package:mileage_log/services/local_store.dart';
 import 'package:mileage_log/services/secret_store.dart';
 import 'package:mileage_log/state/money_provider.dart';
+import 'package:mileage_log/state/club_provider.dart';
 import 'package:mileage_log/state/providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -87,6 +88,12 @@ void main() {
     );
     expect(find.text('2 drives'), findsOneWidget);
     expect(find.text('14.4 mi'), findsOneWidget);
+    expect(find.text('2 club members'), findsOneWidget);
+    expect(
+      find.text('1 on the mailing list · 1 is a client'),
+      findsOneWidget,
+      reason: 'Pat Doe, by email',
+    );
     expect(find.textContaining('Worth a look'), findsOneWidget);
     expect(
       find.textContaining('Not found on the map: Nowhere'),
@@ -102,6 +109,11 @@ void main() {
     expect(container.read(tripsProvider), hasLength(2));
     expect(container.read(manualPaymentsProvider), hasLength(1));
     expect(container.read(expensesProvider), hasLength(1));
+    expect(
+      [for (final m in container.read(clubMembersProvider)) m.name],
+      ['Pat Doe', 'Robin Webinar'],
+    );
+    expect(container.read(clubMembersProvider).first.client?.name, 'Pat Doe');
     // Saved on the device too.
     expect(store.loadAddresses(), hasLength(3));
     expect(store.loadTrips(), hasLength(2));

@@ -295,6 +295,26 @@ class DriveIn {
   final String notes;
 }
 
+/// Someone in the Dunn Club (members are virtual; many aren't clients).
+class MemberIn {
+  const MemberIn({
+    required this.row,
+    required this.email,
+    this.name = '',
+    this.phone = '',
+    this.joined,
+    this.mailingList = true,
+    this.notes = '',
+  });
+  final int row;
+  final String email;
+  final String name;
+  final String phone;
+  final DateTime? joined;
+  final bool mailingList;
+  final String notes;
+}
+
 /// Everything read from the import spreadsheet, and what's wrong with it.
 class ImportSheet {
   final clients = <ClientIn>[];
@@ -304,6 +324,7 @@ class ImportSheet {
   final income = <IncomeIn>[];
   final expenses = <ExpenseIn>[];
   final drives = <DriveIn>[];
+  final members = <MemberIn>[];
 
   /// Rows skipped, or worth a look, e.g. "Sessions row 7: no date".
   final problems = <String>[];
@@ -313,7 +334,8 @@ class ImportSheet {
       sessions.isEmpty &&
       income.isEmpty &&
       expenses.isEmpty &&
-      drives.isEmpty;
+      drives.isEmpty &&
+      members.isEmpty;
 }
 
 /// Thrown for a cell that can't be read; the row is skipped.
@@ -549,6 +571,28 @@ ImportSheet parseImport(Map<String, List<SheetLine>> tabs) {
       ),
     ),
   );
+
+  final memberEmails = <String>{};
+  each(_table(tabs, 'Club members', 'email', ['email'], p), (r) {
+    final email = r.text('email', required: true);
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      throw _Bad('"$email" isn\'t an email address.');
+    }
+    if (!memberEmails.add(email.toLowerCase())) {
+      throw _Bad('$email is already on an earlier row.');
+    }
+    out.members.add(
+      MemberIn(
+        row: r.row,
+        email: email,
+        name: r.text('name'),
+        phone: r.text('phone'),
+        joined: r.date('joined'),
+        mailingList: r.yesNo('mailing list') ?? true,
+        notes: r.text('notes'),
+      ),
+    );
+  });
 
   if (tabs.isNotEmpty &&
       !tabs.keys.any((k) => _heading(k) == 'clients') &&

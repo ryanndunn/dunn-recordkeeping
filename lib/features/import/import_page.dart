@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../models/billing.dart';
+import '../../services/people_match.dart';
+import '../../state/club_provider.dart';
 import '../../state/money_provider.dart';
 import '../../state/providers.dart';
 import '../../widgets/ledger_table.dart' show money;
@@ -68,6 +70,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         existingPayments: ref.read(manualPaymentsProvider),
         existingExpenses: ref.read(expensesProvider),
         existingTrips: ref.read(tripsProvider),
+        existingMembers: ref.read(clubMembersProvider),
         home: ref.read(settingsProvider).home,
         lookUp: (address) async {
           final token = _uuid.v4();
@@ -112,6 +115,9 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         for (final e in plan.expenses) e.id: e.toJson(),
       });
       await ref.read(tripsProvider.notifier).addAll(plan.trips);
+      await ref.read(memberRecordsProvider.notifier).putAll({
+        for (final m in plan.members) m.id: m.toJson(),
+      });
       // Share with the other device and upload to the spreadsheet now.
       ref.read(syncProvider.notifier).syncNow().ignore();
       if (mounted) setState(() => _step = _Step.done);
@@ -223,6 +229,16 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     final income = plan.payments.fold(0.0, (n, p) => n + p.amount);
     final spent = plan.expenses.fold(0.0, (n, e) => n + e.amount);
     final miles = plan.trips.fold(0.0, (n, t) => n + t.miles);
+    // Members who are clients too (matched by email or name).
+    final everyone = [...ref.read(addressesProvider), ...plan.clients];
+    final memberClients = plan.members
+        .where(
+          (m) =>
+              matchPerson(email: m.email, name: m.name, clients: everyone) !=
+              null,
+        )
+        .length;
+    final mailing = plan.members.where((m) => m.mailingList).length;
 
     Widget count(IconData icon, String title, String? detail) => ListTile(
       contentPadding: EdgeInsets.zero,
@@ -275,6 +291,16 @@ class _ImportPageState extends ConsumerState<ImportPage> {
             Icons.directions_car_outlined,
             plural(plan.trips.length, 'drive'),
             '${miles.toStringAsFixed(1)} mi',
+          ),
+        if (plan.members.isNotEmpty)
+          count(
+            Icons.groups_outlined,
+            plural(plan.members.length, 'club member'),
+            [
+              '$mailing on the mailing list',
+              if (memberClients > 0)
+                plural(memberClients, 'is a client', 'are clients'),
+            ].join(' · '),
           ),
       ],
       if (plan.problems.isNotEmpty) ...[
@@ -378,7 +404,8 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         'Added ${plan.clients.length} clients and ${plan.sessions} sessions'
         '${plan.payments.isEmpty ? '' : ', ${plan.payments.length} other payments'}'
         '${plan.expenses.isEmpty ? '' : ', ${plan.expenses.length} expenses'}'
-        '${plan.trips.isEmpty ? '' : ', ${plan.trips.length} drives'}. '
+        '${plan.trips.isEmpty ? '' : ', ${plan.trips.length} drives'}'
+        '${plan.members.isEmpty ? '' : ', ${plan.members.length} club members'}. '
         'They\'re syncing to your other device and the business records '
         'spreadsheet now.',
       ),

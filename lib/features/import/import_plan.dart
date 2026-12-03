@@ -1,6 +1,7 @@
 // Turns the import spreadsheet's rows into the app's clients, sessions,
-// payments, expenses and drives. One-time; remove with import_sheet.dart.
+// payments, expenses, drives and club members. One-time; remove with import_sheet.dart.
 
+import '../../models/club_member.dart';
 import '../../models/money.dart';
 import '../../models/place.dart';
 import '../../models/saved_address.dart';
@@ -16,6 +17,7 @@ class ImportPlan {
     required this.payments,
     required this.expenses,
     required this.trips,
+    this.members = const [],
     required this.problems,
     required this.notOnMap,
   });
@@ -24,6 +26,7 @@ class ImportPlan {
   final List<ManualPayment> payments;
   final List<Expense> expenses;
   final List<Trip> trips;
+  final List<ClubMember> members;
   final List<String> problems;
 
   /// Client names whose address (or one of them) the map couldn't find.
@@ -32,7 +35,11 @@ class ImportPlan {
   int get sessions => clients.fold(0, (n, c) => n + c.scheduled.length);
 
   bool get isEmpty =>
-      clients.isEmpty && payments.isEmpty && expenses.isEmpty && trips.isEmpty;
+      clients.isEmpty &&
+      payments.isEmpty &&
+      expenses.isEmpty &&
+      trips.isEmpty &&
+      members.isEmpty;
 }
 
 /// Finds [address] on the map, or null if it can't.
@@ -50,6 +57,7 @@ Future<ImportPlan> planImport({
   required List<ManualPayment> existingPayments,
   required List<Expense> existingExpenses,
   required List<Trip> existingTrips,
+  List<ClubMember> existingMembers = const [],
   required Place? home,
   required LookUpPlace lookUp,
   required MeasureMiles measure,
@@ -381,11 +389,38 @@ Future<ImportPlan> planImport({
     );
   }
 
+  // Club members: one per email. Ones already in the club are left alone.
+  final inClub = {
+    for (final m in existingMembers) m.email.trim().toLowerCase(),
+  };
+  final members = <ClubMember>[];
+  for (final m in sheet.members) {
+    if (inClub.contains(m.email.toLowerCase())) {
+      problems.add(
+        'Club members row ${m.row}: ${m.email} is already a member, '
+        'so it was left alone.',
+      );
+      continue;
+    }
+    members.add(
+      ClubMember(
+        id: newId(),
+        email: m.email,
+        name: m.name,
+        phone: m.phone,
+        joined: m.joined,
+        mailingList: m.mailingList,
+        notes: m.notes,
+      ),
+    );
+  }
+
   return ImportPlan(
     clients: clients,
     payments: payments,
     expenses: expenses,
     trips: trips,
+    members: members,
     problems: problems,
     notOnMap: notOnMap,
   );
