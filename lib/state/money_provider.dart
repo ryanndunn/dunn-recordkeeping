@@ -227,6 +227,7 @@ final allSessionsProvider = Provider<List<SessionRow>>(
     jobs: ref.watch(allJobSummariesProvider),
     trips: ref.watch(tripsProvider),
     now: ref.read(clockProvider)(),
+    biz: ref.watch(settingsProvider.select((s) => s.business)),
   ),
 );
 

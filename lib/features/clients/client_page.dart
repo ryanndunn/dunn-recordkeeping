@@ -14,17 +14,20 @@ import '../../state/providers.dart';
 import '../../widgets/address_search_field.dart';
 import '../../widgets/client_dialog.dart' show looksLikeEmail;
 import '../../widgets/page_body.dart';
-import '../../widgets/payment_fields.dart';
 import '../../services/client_jobs.dart';
+import '../../services/pricing.dart' show travelFee;
 import '../../services/client_list.dart' show clientNamed, nameTakenMessage;
 import '../../services/people_match.dart' show emailOwner, emailTakenMessage;
 import '../../services/policy_forms.dart' show PolicyProgress;
+import '../../state/money_provider.dart';
 import '../../state/policy_forms_provider.dart';
 import '../payments/send_bill_dialog.dart';
 import '../payments/session_details_page.dart' show openSessionDetails;
 import '../payments/session_tables.dart';
+import '../sessions/add_session_dialog.dart';
+import '../sessions/extra_bill_dialog.dart';
 import '../policy_forms/policy_forms_page.dart';
-import '../../services/jobs.dart' show formatClock, formatHours;
+import '../../services/jobs.dart' show formatHours;
 import 'client_status.dart';
 import '../../widgets/refresh_all_button.dart';
 
@@ -170,6 +173,16 @@ class _ClientPageState extends ConsumerState<ClientPage> {
           const RefreshAllButton(),
         ],
       ),
+      // Like Billing's: book a session for this client.
+      floatingActionButton:
+          client == null || client.status == ClientStatus.archived
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () =>
+                  showAddSessionDialog(context, clientId: client.id),
+              icon: const Icon(Icons.event_available_outlined),
+              label: const Text('Add session'),
+            ),
       // The page keeps its place; the sidebar slides out over it.
       body: Stack(
         children: [
@@ -352,12 +365,11 @@ class _ClientDetails extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = client;
     final now = ref.read(clockProvider)();
-    final jobs = clientJobs(
-      client: c,
-      jobs: ref.watch(allJobSummariesProvider),
-      trips: ref.watch(tripsProvider),
-      now: now,
-    );
+    // This client's sessions and bills for extras, priced as on Billing.
+    final sessions = [
+      for (final r in ref.watch(allSessionsProvider))
+        if (r.client.id == c.id) r,
+    ];
 
     Future<void> save(SavedAddress Function(SavedAddress c) edit) =>
         change(edit);
@@ -398,7 +410,8 @@ class _ClientDetails extends ConsumerWidget {
     final addresses = c.allAddresses;
 
     return PageListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+      // Room at the bottom for the Add session button.
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         _Header(
           key: ValueKey('header-${c.id}'),
@@ -449,6 +462,10 @@ class _ClientDetails extends ConsumerWidget {
                           ? ''
                           : updated.label,
                       primarySigns: updated.signsPolicies,
+                      primaryPays: updated.pays,
+                      primaryPayment: updated.payment,
+                      clearPrimaryPayment: updated.payment == null,
+                      primaryTaxReceipt: updated.taxReceipt,
                     ),
                   );
                   await recheckPolicies();
@@ -502,6 +519,11 @@ class _ClientDetails extends ConsumerWidget {
             onSave: (v) => save((x) => x.copyWith(hourlyRate: parseRate(v))),
           ),
         ),
+        const SizedBox(height: 8),
+        _TravelFeeCard(
+          client: c,
+          onCharge: (on) => save((x) => x.copyWith(noTravelFee: !on)),
+        ),
         const SizedBox(height: 24),
         _SectionTitle('Addresses'),
         Card.outlined(
@@ -550,12 +572,7 @@ class _ClientDetails extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 24),
-        _JobsSection(
-          client: c,
-          entries: jobs,
-          now: now,
-          onSave: (edit) => save(edit),
-        ),
+        _JobsSection(client: c, rows: sessions, now: now),
         if (signed) ...[const SizedBox(height: 24), ...policyDoc],
       ],
     );
@@ -572,13 +589,17 @@ String? _checkEmail(String v) =>
 /// lives in the Policy doc section.
 SavedAddress withStatus(SavedAddress c, ClientStatus next, DateTime today) {
   final consultationDone =
-      c.status == ClientStatus.consultation &&
+      (c.status == ClientStatus.consultation ||
+          c.status == ClientStatus.consultationScheduled) &&
       next == ClientStatus.policyDoc &&
       c.consultationOn == null;
+  // The day it was booked for, if that's passed; else today.
+  final booked = c.consultationAt;
+  final day = booked != null && !booked.isAfter(today) ? booked : today;
   return c.copyWith(
     status: next,
     consultationOn: consultationDone
-        ? DateTime(today.year, today.month, today.day)
+        ? DateTime(day.year, day.month, day.day)
         : null,
   );
 }
@@ -1089,6 +1110,86 @@ class _PolicyDocCard extends StatelessWidget {
   }
 }
 
+/// How far the client is from where travel fees are measured, and their
+/// travel fee per session (which can be turned off for them).
+class _TravelFeeCard extends ConsumerWidget {
+  const _TravelFeeCard({required this.client, required this.onCharge});
+
+  final SavedAddress client;
+  final Future<void> Function(bool on) onCharge;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final biz = ref.watch(settingsProvider.select((s) => s.business));
+    final t = client.travel;
+    final from = biz.travelFrom.split(',').first;
+    final far = t != null && t.extraMiles > 0;
+    final fee = far ? travelFee(t.extraMiles, client.hourlyRate) : 0.0;
+    final String title;
+    final String subtitle;
+    if (!biz.travelOn) {
+      title = 'No travel fees';
+      subtitle = 'Travel fees are turned off in Settings.';
+    } else if (t == null) {
+      title = 'Drive from $from not measured yet';
+      subtitle =
+          'Measured with Google Maps when the app starts or the address '
+          'changes. Needs the API key in Settings.';
+    } else if (!far) {
+      title = '${t.minutes} min from $from';
+      subtitle = 'Within ${biz.freeDriveMinutes} minutes: no travel fee.';
+    } else {
+      title =
+          '${t.minutes} min from $from · '
+          '${t.extraMiles.toStringAsFixed(1)} extra miles each way';
+      subtitle = client.noTravelFee
+          ? 'No travel fee for this client.'
+          : '${formatDollars(fee)} travel fee per session '
+                '(a minute of work per extra mile, each way).';
+    }
+    // The other addresses' drives: a session going to several is charged
+    // on the farthest.
+    final others = [
+      if (biz.travelOn)
+        for (final l in client.locations)
+          switch (client.travelTo(l)) {
+            null => '${l.label}: not measured yet',
+            final lt when lt.extraMiles <= 0 =>
+              '${l.label}: ${lt.minutes} min, no travel fee',
+            final lt =>
+              '${l.label}: ${lt.minutes} min · '
+                  '${lt.extraMiles.toStringAsFixed(1)} extra miles · '
+                  '${formatDollars(travelFee(lt.extraMiles, client.hourlyRate))}',
+          },
+    ];
+    final fullSubtitle = others.isEmpty
+        ? subtitle
+        : [
+            subtitle,
+            ...others,
+            'A session going to more than one address is charged for the '
+                'farthest.',
+          ].join('\n');
+    return Card.outlined(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: far && biz.travelOn
+          ? SwitchListTile(
+              secondary: const Icon(Icons.directions_car_outlined),
+              title: Text(title),
+              subtitle: Text(fullSubtitle),
+              value: !client.noTravelFee,
+              onChanged: onCharge,
+            )
+          : ListTile(
+              leading: const Icon(Icons.directions_car_outlined),
+              title: Text(title),
+              subtitle: Text(fullSubtitle),
+            ),
+    );
+  }
+}
+
 class _SectionTitle extends StatelessWidget {
   const _SectionTitle(this.text);
   final String text;
@@ -1317,6 +1418,34 @@ class _ContactRowState extends State<_ContactRow> {
                 ? TextStyle(color: theme.colorScheme.onSurfaceVariant)
                 : null,
           ),
+          if (p.pays)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.payments_outlined,
+                    size: 16,
+                    color: theme.colorScheme.secondary,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      [
+                        'Pays',
+                        p.payment == null
+                            ? 'how not set'
+                            : 'by ${p.payment!.label}',
+                        if (p.taxReceipt) 'needs tax receipts',
+                      ].join(' · '),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.secondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (note != null)
             Padding(
               padding: const EdgeInsets.only(top: 2),
@@ -1442,6 +1571,9 @@ class _ContactEditorState extends ConsumerState<_ContactEditor> {
   late final _email = TextEditingController(text: widget.initial?.email ?? '');
   late final _label = TextEditingController(text: widget.initial?.label ?? '');
   late bool _signs = widget.initial?.signsPolicies ?? false;
+  late bool _pays = widget.initial?.pays ?? false;
+  late PreferredPayment? _payment = widget.initial?.payment;
+  late bool _taxReceipt = widget.initial?.taxReceipt ?? false;
   String? _emailError;
 
   @override
@@ -1477,6 +1609,10 @@ class _ContactEditorState extends ConsumerState<_ContactEditor> {
             email: email,
             label: label,
             signsPolicies: _signs,
+            pays: _pays,
+            payment: _payment,
+            clearPayment: _payment == null,
+            taxReceipt: _pays && _taxReceipt,
           ) ??
           ClientContact(
             id: _uuid.v4(),
@@ -1485,6 +1621,9 @@ class _ContactEditorState extends ConsumerState<_ContactEditor> {
             email: email,
             label: label,
             signsPolicies: _signs,
+            pays: _pays,
+            payment: _payment,
+            taxReceipt: _pays && _taxReceipt,
           ),
     );
   }
@@ -1584,6 +1723,47 @@ class _ContactEditorState extends ConsumerState<_ContactEditor> {
               'signed a policies form.',
             ),
           ),
+          CheckboxListTile(
+            value: _pays,
+            onChanged: (v) => setState(() => _pays = v ?? false),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Pays'),
+            subtitle: const Text(
+              'Pays for sessions. The first who pays is billed unless a '
+              'session says otherwise.',
+            ),
+          ),
+          if (_pays) ...[
+            Padding(
+              padding: const EdgeInsets.only(left: 8, bottom: 4),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'Prefers',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  for (final m in PreferredPayment.values)
+                    ChoiceChip(
+                      label: Text(m.label),
+                      selected: _payment == m,
+                      onSelected: (on) =>
+                          setState(() => _payment = on ? m : null),
+                    ),
+                ],
+              ),
+            ),
+            CheckboxListTile(
+              value: _taxReceipt,
+              onChanged: (v) => setState(() => _taxReceipt = v ?? false),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text('Needs tax receipts'),
+            ),
+          ],
           Row(
             children: [
               if (widget.onRemove != null)
@@ -1892,90 +2072,20 @@ class _LocationEditorState extends State<_LocationEditor> {
   }
 }
 
-/// The client's sessions: booked ahead, running now, and done. Each shows
-/// the time with the client, what it bills, and whether it's been billed
-/// and paid (clients pre-pay, so upcoming sessions can be paid too).
-class _JobsSection extends StatefulWidget {
+/// The client's sessions: booked ahead, running now, and done, and bills
+/// for extra work. Each shows the time with the client, what it bills, and
+/// whether it's been billed and paid (clients pre-pay, so upcoming
+/// sessions can be paid too). Tapping one opens its details.
+class _JobsSection extends StatelessWidget {
   const _JobsSection({
     required this.client,
-    required this.entries,
+    required this.rows,
     required this.now,
-    required this.onSave,
   });
 
   final SavedAddress client;
-  final List<ClientJobEntry> entries;
+  final List<SessionRow> rows;
   final DateTime now;
-  final Future<void> Function(SavedAddress Function(SavedAddress c) edit)
-  onSave;
-
-  @override
-  State<_JobsSection> createState() => _JobsSectionState();
-}
-
-class _JobsSectionState extends State<_JobsSection> {
-  Future<void> _schedule([ScheduledJob? existing]) async {
-    final result = await showBookingDialog(
-      context,
-      existing: existing,
-      now: widget.now,
-      hourlyRate: widget.client.hourlyRate,
-    );
-    if (result == null) return;
-    await widget.onSave((c) {
-      final rest = [
-        for (final s in c.scheduled)
-          if (s.id != existing?.id) s,
-      ];
-      if (result.delete) {
-        return c.copyWith(
-          scheduled: rest,
-          billing: {
-            for (final e in c.billing.entries)
-              if (e.key != existing?.id) e.key: e.value,
-          },
-        );
-      }
-      return c.copyWith(
-        scheduled: [
-          ...rest,
-          existing?.copyWith(
-                start: result.start,
-                end: result.end,
-                notes: result.notes,
-              ) ??
-              ScheduledJob(
-                id: _uuid.v4(),
-                start: result.start!,
-                end: result.end,
-                notes: result.notes,
-              ),
-        ]..sort((a, b) => a.start.compareTo(b.start)),
-      );
-    });
-  }
-
-  Future<void> _setBilling(ClientJobEntry e) async {
-    final current = billingFor(widget.client, e);
-    final picked = await showDialog<SessionBilling>(
-      context: context,
-      builder: (_) => _BillingDialog(
-        initial: current,
-        amount: sessionAmount(widget.client, e),
-        onSendBill: () =>
-            showSendBillDialog(context, clientId: widget.client.id, session: e),
-      ),
-    );
-    if (picked == null || picked == current) return;
-    await widget.onSave((c) => withBilling(c, e, picked));
-  }
-
-  SessionRow _row(ClientJobEntry e) => SessionRow(
-    client: widget.client,
-    session: e,
-    billing: billingFor(widget.client, e),
-    amount: sessionAmount(widget.client, e),
-  );
 
   @override
   Widget build(BuildContext context) {
@@ -1983,20 +2093,22 @@ class _JobsSectionState extends State<_JobsSection> {
     final muted = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    final year = widget.now.year;
-    final doneThisYear = widget.entries.where(
-      (e) =>
-          e.state == ClientJobState.completed &&
-          e.start.year == year &&
-          !e.noTrips,
-    );
+    final year = now.year;
+    final doneThisYear = rows
+        .map((r) => r.session)
+        .where(
+          (e) =>
+              e.state == ClientJobState.completed &&
+              !e.isCharge &&
+              e.start.year == year &&
+              !e.noTrips,
+        );
     final hours = doneThisYear.fold(
       Duration.zero,
       (sum, e) => sum + (e.time ?? Duration.zero),
     );
 
     // The same tables as Billing: upcoming, to bill, billed, paid.
-    final rows = [for (final e in widget.entries) _row(e)];
     List<SessionRow> where(bool Function(SessionRow r) keep) => [
       for (final r in rows)
         if (keep(r)) r,
@@ -2004,7 +2116,7 @@ class _JobsSectionState extends State<_JobsSection> {
     bool isUpcoming(SessionRow r) => r.session.state == ClientJobState.upcoming;
     int oldestFirst(SessionRow a, SessionRow b) =>
         a.session.start.compareTo(b.session.start);
-    final upcoming = where(isUpcoming)..sort(oldestFirst);
+    final upcoming = where(isUpcoming)..sort(upcomingOrder);
     final toBill = where(
       (r) => !isUpcoming(r) && r.status == BillingStatus.needToBill,
     )..sort(oldestFirst);
@@ -2024,24 +2136,33 @@ class _JobsSectionState extends State<_JobsSection> {
         Row(
           children: [
             Expanded(child: _SectionTitle('Sessions')),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: TextButton.icon(
-                onPressed: _schedule,
-                icon: const Icon(Icons.event_available_outlined),
-                label: const Text('Schedule a session'),
+            Flexible(
+              flex: 2,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () =>
+                          showExtraBillDialog(context, clientId: client.id),
+                      icon: const Icon(Icons.post_add_outlined),
+                      label: const Text('Bill for extras'),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
         ),
-        if (widget.entries.isEmpty)
+        if (rows.isEmpty)
           Card.outlined(
             margin: EdgeInsets.zero,
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                'No sessions yet. Schedule one here, or just go: arriving '
-                'at their address starts a session.',
+                'No sessions yet. Add one here, or just go: arriving at '
+                'their address starts a session.',
                 style: muted,
               ),
             ),
@@ -2066,14 +2187,13 @@ class _JobsSectionState extends State<_JobsSection> {
             paidEmpty: '',
             hideEmpty: true,
             paidLimit: 5,
-            onTap: (r) => _setBilling(r.session),
-            onEditBooking: (r) => _schedule(r.session.scheduled),
+            now: now,
+            onTap: (r) => openSessionDetails(context, r),
             onSendBill: (r) => showSendBillDialog(
               context,
-              clientId: widget.client.id,
+              clientId: client.id,
               session: r.session,
             ),
-            onDetails: (r) => openSessionDetails(context, r),
           ),
         ],
       ],
@@ -2098,154 +2218,6 @@ class _JobsSectionState extends State<_JobsSection> {
       ),
     };
 
-/// Opens the billing of [session] (client [clientId]'s) from anywhere, e.g.
-/// the Billing tab: status, how it was paid, and sending the bill.
-Future<void> editSessionBilling(
-  BuildContext context,
-  WidgetRef ref, {
-  required String clientId,
-  required ClientJobEntry session,
-}) async {
-  SavedAddress? latest() =>
-      ref.read(addressesProvider).where((c) => c.id == clientId).firstOrNull;
-  final client = latest();
-  if (client == null) return;
-  final current = billingFor(client, session);
-  final picked = await showDialog<SessionBilling>(
-    context: context,
-    builder: (_) => _BillingDialog(
-      initial: current,
-      amount: sessionAmount(client, session),
-      onSendBill: () =>
-          showSendBillDialog(context, clientId: clientId, session: session),
-    ),
-  );
-  if (picked == null || picked == current) return;
-  final now = latest();
-  if (now == null) return;
-  await ref
-      .read(addressesProvider.notifier)
-      .replace(withBilling(now, session, picked));
-}
-
-/// Set a session's billing status, and how it was paid.
-class _BillingDialog extends StatefulWidget {
-  const _BillingDialog({
-    required this.initial,
-    required this.amount,
-    this.onSendBill,
-  });
-
-  final SessionBilling initial;
-  final double? amount;
-
-  /// Opens Send bill for the session.
-  final VoidCallback? onSendBill;
-
-  @override
-  State<_BillingDialog> createState() => _BillingDialogState();
-}
-
-class _BillingDialogState extends State<_BillingDialog> {
-  late BillingStatus _status = widget.initial.status;
-  late PaymentDetails _paid = (
-    method: widget.initial.method,
-    date: widget.initial.paidOn ?? DateTime.now(),
-    amount: widget.initial.amount ?? widget.amount,
-  );
-
-  bool get _ready =>
-      _status != BillingStatus.paid ||
-      (_paid.method != null && _paid.amount != null);
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      title: Text(
-        widget.amount == null
-            ? 'Billing'
-            : 'Billing · ${formatDollars(widget.amount!)}',
-      ),
-      content: SizedBox(
-        width: 400,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SegmentedButton<BillingStatus>(
-                segments: [
-                  for (final s in BillingStatus.values)
-                    ButtonSegment(value: s, label: Text(s.label)),
-                ],
-                selected: {_status},
-                showSelectedIcon: false,
-                onSelectionChanged: (v) => setState(() => _status = v.first),
-              ),
-              if (_status == BillingStatus.paid) ...[
-                const SizedBox(height: 16),
-                PaymentFields(
-                  initial: _paid,
-                  onChanged: (p) => setState(() => _paid = p),
-                ),
-              ],
-              if (widget.onSendBill != null &&
-                  widget.initial.status != BillingStatus.paid) ...[
-                const SizedBox(height: 16),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.link),
-                  label: Text(
-                    widget.initial.link == null
-                        ? 'Send bill'
-                        : 'Resend bill · Stripe link '
-                              '${formatDollars(widget.initial.link!.amount)}',
-                  ),
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    widget.onSendBill!();
-                  },
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          // Paid needs a payment method and amount.
-          onPressed: !_ready
-              ? null
-              : () => Navigator.of(context).pop(
-                  _status == BillingStatus.paid
-                      ? SessionBilling(
-                          status: _status,
-                          method: _paid.method,
-                          paidOn: DateTime(
-                            _paid.date.year,
-                            _paid.date.month,
-                            _paid.date.day,
-                          ),
-                          amount: _paid.amount,
-                          // Still the Stripe payment it was matched to.
-                          stripeId: widget.initial.stripeId,
-                        )
-                      : SessionBilling(
-                          status: _status,
-                          link: widget.initial.link,
-                        ),
-                ),
-          child: const Text('Save'),
-        ),
-      ],
-    );
-  }
-}
-
 class _Stat extends StatelessWidget {
   const _Stat(this.value, this.label);
   final String value;
@@ -2262,225 +2234,6 @@ class _Stat extends StatelessWidget {
           Text(label, style: theme.textTheme.bodySmall),
         ],
       ),
-    );
-  }
-}
-
-/// Book a session for a client (or edit [existing]): day, start and end
-/// time, notes. [initialStart] picks the time (e.g. a free spot tapped on
-/// the calendar); [clientName] shows whose session it is.
-Future<BookingResult?> showBookingDialog(
-  BuildContext context, {
-  ScheduledJob? existing,
-  required DateTime now,
-  required double hourlyRate,
-  DateTime? initialStart,
-  String? clientName,
-}) => showDialog<BookingResult>(
-  context: context,
-  builder: (_) => _BookingDialog(
-    existing: existing,
-    now: now,
-    hourlyRate: hourlyRate,
-    initialStart: initialStart,
-    clientName: clientName,
-  ),
-);
-
-typedef BookingResult = ({
-  DateTime? start,
-  DateTime? end,
-  String notes,
-  bool delete,
-});
-
-/// Book (or move, or cancel) a session: day, start and end time, and
-/// notes. Shows what it bills at the client's rate.
-class _BookingDialog extends StatefulWidget {
-  const _BookingDialog({
-    required this.existing,
-    required this.now,
-    required this.hourlyRate,
-    this.initialStart,
-    this.clientName,
-  });
-
-  final DateTime? initialStart;
-  final String? clientName;
-  final ScheduledJob? existing;
-  final DateTime now;
-  final double hourlyRate;
-
-  @override
-  State<_BookingDialog> createState() => _BookingDialogState();
-}
-
-class _BookingDialogState extends State<_BookingDialog> {
-  /// Length of a new booking until an end time is picked.
-  static const _defaultLength = Duration(hours: 3);
-
-  late DateTime _day = () {
-    final s = widget.existing?.start ?? widget.initialStart;
-    if (s != null) return DateTime(s.year, s.month, s.day);
-    final tomorrow = widget.now.add(const Duration(days: 1));
-    return DateTime(tomorrow.year, tomorrow.month, tomorrow.day);
-  }();
-  late TimeOfDay _start = widget.existing != null
-      ? TimeOfDay.fromDateTime(widget.existing!.start)
-      : widget.initialStart != null
-      ? TimeOfDay.fromDateTime(widget.initialStart!)
-      : const TimeOfDay(hour: 9, minute: 0);
-  late TimeOfDay _end = () {
-    final e = widget.existing?.end;
-    if (e != null) return TimeOfDay.fromDateTime(e);
-    final s = DateTime(2000, 1, 1, _start.hour, _start.minute);
-    return TimeOfDay.fromDateTime(s.add(_defaultLength));
-  }();
-  late final _notes = TextEditingController(text: widget.existing?.notes ?? '');
-
-  @override
-  void dispose() {
-    _notes.dispose();
-    super.dispose();
-  }
-
-  DateTime _at(TimeOfDay t) =>
-      DateTime(_day.year, _day.month, _day.day, t.hour, t.minute);
-
-  bool get _valid => _at(_end).isAfter(_at(_start));
-
-  Future<void> _pickDay() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _day,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(widget.now.year + 5),
-    );
-    if (picked != null) setState(() => _day = picked);
-  }
-
-  Future<void> _pickStart() async {
-    final picked = await showTimePicker(context: context, initialTime: _start);
-    if (picked == null) return;
-    setState(() {
-      // Moving the start keeps the length.
-      final length = _valid
-          ? _at(_end).difference(_at(_start))
-          : _defaultLength;
-      _start = picked;
-      _end = TimeOfDay.fromDateTime(_at(picked).add(length));
-    });
-  }
-
-  Future<void> _pickEnd() async {
-    final picked = await showTimePicker(context: context, initialTime: _end);
-    if (picked != null) setState(() => _end = picked);
-  }
-
-  void _save() => Navigator.of(context).pop((
-    start: _at(_start),
-    end: _at(_end),
-    notes: _notes.text.trim(),
-    delete: false,
-  ));
-
-  @override
-  Widget build(BuildContext context) {
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    final theme = Theme.of(context);
-    final length = _at(_end).difference(_at(_start));
-    final bill =
-        (length.inMinutes / 60 * widget.hourlyRate * 100).round() / 100;
-    return AlertDialog(
-      title: Text(
-        [
-          widget.existing == null ? 'Schedule a session' : 'Edit session',
-          if (widget.clientName != null) widget.clientName!,
-        ].join(' · '),
-      ),
-      content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.calendar_today_outlined),
-              title: Text('${days[_day.weekday - 1]} ${formatShortDate(_day)}'),
-              subtitle: const Text('Day'),
-              onTap: _pickDay,
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.schedule),
-                    title: Text(formatClock(_at(_start))),
-                    subtitle: const Text('Start time'),
-                    onTap: _pickStart,
-                  ),
-                ),
-                Expanded(
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.schedule_outlined),
-                    title: Text(formatClock(_at(_end))),
-                    subtitle: const Text('End time'),
-                    onTap: _pickEnd,
-                  ),
-                ),
-              ],
-            ),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text(
-                _valid
-                    ? '${formatHours(length)} at '
-                          '${formatDollars(widget.hourlyRate)}/hour = '
-                          '${formatDollars(bill)}'
-                    : 'The end time must be after the start time.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: _valid
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.error,
-                ),
-              ),
-            ),
-            TextField(
-              controller: _notes,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Notes (optional)',
-                hintText: 'e.g. Garage clean-out, bring bins',
-              ),
-              maxLines: 2,
-              minLines: 1,
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        if (widget.existing != null)
-          TextButton(
-            style: TextButton.styleFrom(
-              foregroundColor: theme.colorScheme.error,
-            ),
-            onPressed: () =>
-                Navigator.of(context)
-                    .pop((start: null, end: null, notes: '', delete: true)),
-            child: const Text('Cancel session'),
-          ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
-        ),
-        FilledButton(
-          onPressed: _valid ? _save : null,
-          child: const Text('Save'),
-        ),
-      ],
     );
   }
 }

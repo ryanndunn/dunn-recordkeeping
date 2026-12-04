@@ -1,4 +1,7 @@
+import 'business_settings.dart';
 import 'place.dart';
+
+export 'business_settings.dart';
 
 enum NavApp {
   googleMaps('Google Maps'),
@@ -17,6 +20,7 @@ abstract final class SyncedField {
   static const spreadsheetId = 'spreadsheetId';
   static const apiKey = 'apiKey';
   static const bookingUrl = 'bookingUrl';
+  static const business = 'business';
 
   static const all = [
     home,
@@ -25,6 +29,7 @@ abstract final class SyncedField {
     spreadsheetId,
     apiKey,
     bookingUrl,
+    business,
   ];
 }
 
@@ -35,6 +40,7 @@ class AppSettings {
     this.ratePerMile,
     this.spreadsheetId,
     this.bookingUrl,
+    this.business = const BusinessSettings(),
     this.changedAt = const {},
   });
 
@@ -54,25 +60,34 @@ class AppSettings {
   /// Availability tab.
   final String? bookingUrl;
 
+  /// Session pricing, the calendar sessions go on, and open hours.
+  final BusinessSettings business;
+
   /// When each [SyncedField] was last changed on this device (or arrived
   /// from another). The newer change wins when devices sync.
   final Map<String, DateTime> changedAt;
 
   AppSettings copyWith({
     Place? home,
+    bool clearHome = false,
     NavApp? navApp,
     double? ratePerMile,
     bool clearRatePerMile = false,
     String? spreadsheetId,
+    bool clearSpreadsheetId = false,
     String? bookingUrl,
     bool clearBookingUrl = false,
+    BusinessSettings? business,
     Map<String, DateTime>? changedAt,
   }) => AppSettings(
-    home: home ?? this.home,
+    home: clearHome ? null : (home ?? this.home),
     navApp: navApp ?? this.navApp,
     ratePerMile: clearRatePerMile ? null : (ratePerMile ?? this.ratePerMile),
-    spreadsheetId: spreadsheetId ?? this.spreadsheetId,
+    spreadsheetId: clearSpreadsheetId
+        ? null
+        : (spreadsheetId ?? this.spreadsheetId),
     bookingUrl: clearBookingUrl ? null : (bookingUrl ?? this.bookingUrl),
+    business: business ?? this.business,
     changedAt: changedAt ?? this.changedAt,
   );
 
@@ -86,6 +101,7 @@ class AppSettings {
     if (ratePerMile != null) 'ratePerMile': ratePerMile,
     if (spreadsheetId != null) 'spreadsheetId': spreadsheetId,
     if (bookingUrl != null) 'bookingUrl': bookingUrl,
+    'business': business.toJson(),
     if (changedAt.isNotEmpty)
       'changedAt': {
         for (final e in changedAt.entries) e.key: e.value.toIso8601String(),
@@ -103,6 +119,9 @@ class AppSettings {
     ratePerMile: (json['ratePerMile'] as num?)?.toDouble(),
     spreadsheetId: json['spreadsheetId'] as String?,
     bookingUrl: json['bookingUrl'] as String?,
+    business: json['business'] is Map<String, dynamic>
+        ? BusinessSettings.fromJson(json['business'] as Map<String, dynamic>)
+        : const BusinessSettings(),
     changedAt: {
       for (final e
           in ((json['changedAt'] as Map<String, dynamic>?) ?? const {}).entries)

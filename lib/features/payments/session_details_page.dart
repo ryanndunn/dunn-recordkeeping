@@ -1,11 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../models/place.dart';
 import '../../models/saved_address.dart';
 import '../../services/client_jobs.dart';
 import '../../services/club.dart' show longDay;
 import '../../services/jobs.dart' show formatClock, formatHours;
+import '../../state/bookings.dart';
 import '../../state/money_provider.dart';
 import '../../state/providers.dart';
 import '../../widgets/page_body.dart';
@@ -13,16 +15,20 @@ import '../../widgets/payment_fields.dart';
 import '../../widgets/refresh_all_button.dart';
 import '../clients/client_page.dart';
 import '../clients/client_status.dart';
+import '../sessions/session_badges.dart';
 import 'payments_screen.dart' show money;
 import 'send_bill_dialog.dart';
 
-/// What's being changed on the details page (one thing at a time).
-enum _Field { times, billedTime, miles, notes, payment }
+const _uuid = Uuid();
 
-/// Everything about one client's session: when it was booked, the time
-/// with them, the drives there, between their addresses and back, and its
-/// billing. Each fact with a pencil can be corrected right where it shows,
-/// and the billing status is a dropdown.
+/// What's being changed on the details page (one thing at a time).
+enum _Field { times, billedTime, miles, notes, payment, booking, payer, charge }
+
+/// Everything about one client's session: when it's booked, the time with
+/// them, the drives there, between their addresses and back, who pays,
+/// the price with any fees, and its billing. Each fact with a pencil can
+/// be changed right where it shows, and the billing status is a dropdown.
+/// Also shows a bill for extra work.
 class SessionDetailsPage extends ConsumerStatefulWidget {
   const SessionDetailsPage({super.key, required this.row});
 
@@ -37,7 +43,10 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
   _Field? _editing;
   DateTime? _start;
   DateTime? _end;
+  DateTime _day = DateTime.now();
+  String? _payerId;
   final _text = TextEditingController();
+  final _amount = TextEditingController();
   PaymentDetails _paid = (method: null, date: DateTime.now(), amount: null);
   String? _error;
   final _paymentKey = GlobalKey();
@@ -45,6 +54,7 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
   @override
   void dispose() {
     _text.dispose();
+    _amount.dispose();
     super.dispose();
   }
 
@@ -77,11 +87,35 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
         case _Field.miles:
           _text.text = fix?.miles?.toStringAsFixed(1) ?? '';
         case _Field.notes:
-          _text.text = s.notes;
+          _text.text = s.state == ClientJobState.upcoming
+              ? s.scheduled?.notes ?? ''
+              : s.notes;
+        case _Field.booking:
+          final b = s.scheduled!;
+          var start = b.start;
+          var end = b.end ?? b.start.add(const Duration(hours: 3));
+          if (b.undated) {
+            // No date yet: start from tomorrow, at the times planned.
+            final t = ref.read(clockProvider)().add(const Duration(days: 1));
+            final length = end.difference(start);
+            start = DateTime(t.year, t.month, t.day, start.hour, start.minute);
+            end = start.add(length);
+          }
+          _day = DateTime(start.year, start.month, start.day);
+          _start = start;
+          _end = end;
+        case _Field.payer:
+          _payerId = payerOf(r.client, s).id;
+        case _Field.charge:
+          final c = s.charge!;
+          _text.text = c.description;
+          _amount.text = amountText(c.amount);
+          _day = c.date;
         case _Field.payment:
           final b = r.billing;
           _paid = (
-            method: b.method,
+            // Unless recorded already, how the payer likes to pay.
+            method: b.method ?? payerOf(r.client, s).payment?.method,
             date: b.paidOn ?? DateTime.now(),
             amount: b.amount ?? r.amount,
           );
@@ -151,6 +185,10 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
       time: time == null ? old.time : time(),
       miles: miles == null ? old.miles : miles(),
       notes: notes ?? old.notes,
+      payerId: old.payerId,
+      surcharge: old.surcharge,
+      travelFee: old.travelFee,
+      overtimeGiven: old.overtimeGiven,
     );
     void fail(String message) => setState(() => _error = message);
 
@@ -196,7 +234,64 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
           ),
         );
       case _Field.notes:
+        final booked = s.scheduled;
+        if (s.state == ClientJobState.upcoming && booked != null) {
+          await saveBooking(
+            ref,
+            clientId: r.client.id,
+            job: booked.copyWith(notes: _text.text.trim()),
+          );
+          return _cancel();
+        }
         return _saveEdit(s, edit(notes: _text.text.trim()));
+      case _Field.booking:
+        final start = _start!, end = _end!;
+        if (!end.isAfter(start)) {
+          return fail('The end must be after the start.');
+        }
+        await saveBooking(
+          ref,
+          clientId: r.client.id,
+          // Picking a day schedules one that had no date.
+          job: s.scheduled!.copyWith(start: start, end: end, undated: false),
+        );
+        return _cancel();
+      case _Field.payer:
+        final usual = r.client.defaultPayer.id;
+        return _saveEdit(
+          s,
+          old.withChoices(
+            payerId: _payerId == usual ? null : _payerId,
+            surcharge: old.surcharge,
+            travelFee: old.travelFee,
+          ),
+        );
+      case _Field.charge:
+        final what = _text.text.trim();
+        final amount = parseAmount(_amount.text);
+        if (what.isEmpty) return fail('Say what it was for.');
+        if (amount == null || amount <= 0) return fail('Enter the amount.');
+        final c = _client();
+        if (c == null) return;
+        await ref
+            .read(addressesProvider.notifier)
+            .replace(
+              c.copyWith(
+                charges: [
+                  for (final x in c.charges)
+                    x.id == s.charge!.id
+                        ? x.copyWith(
+                            description: what,
+                            date: _day,
+                            amount: amount,
+                            // Its time no longer adds up to a new amount.
+                            clearMinutes: amount != x.amount,
+                          )
+                        : x,
+                ],
+              ),
+            );
+        return _cancel();
       case _Field.payment:
         if (_paid.method == null) return fail('Pick how it was paid.');
         if (_paid.amount == null) return fail('Enter the amount paid.');
@@ -226,7 +321,7 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
   }
 
   Future<void> _pickTime(ClientJobEntry s, bool start) async {
-    final day = (s.recorded ?? s).start;
+    final day = _editing == _Field.booking ? _day : (s.recorded ?? s).start;
     final current = (start ? _start : _end) ?? _start ?? day;
     final picked = await showTimePicker(
       context: context,
@@ -243,11 +338,196 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
     setState(() {
       _error = null;
       if (start) {
+        // Moving a booking's start keeps its length.
+        if (_editing == _Field.booking && _start != null && _end != null) {
+          _end = at.add(_end!.difference(_start!));
+        }
         _start = at;
       } else {
         _end = at;
       }
     });
+  }
+
+  /// Picks the day of a booking (keeping its times) or of a bill for
+  /// extras.
+  Future<void> _pickDay() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _day,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(_day.year + 5),
+    );
+    if (picked == null || !mounted) return;
+    DateTime moved(DateTime t) =>
+        DateTime(picked.year, picked.month, picked.day, t.hour, t.minute);
+    setState(() {
+      _day = picked;
+      if (_editing == _Field.booking) {
+        _start = moved(_start!);
+        _end = moved(_end!);
+      }
+    });
+  }
+
+  /// Takes a fee off the session, or puts it back.
+  Future<void> _setFee(SessionRow r, {bool? surcharge, bool? travelFee}) {
+    final old = r.session.edit ?? const SessionEdit();
+    return _saveEdit(
+      r.session,
+      old.withChoices(
+        payerId: old.payerId,
+        surcharge: surcharge == null
+            ? old.surcharge
+            : (surcharge ? null : false),
+        travelFee: travelFee == null
+            ? old.travelFee
+            : (travelFee ? null : false),
+      ),
+    );
+  }
+
+  /// Extra time on a session: bill it (a bill for extras), or give it.
+  Future<void> _overtime(SessionRow r, Duration over, {required bool bill}) {
+    final s = r.session;
+    final old = s.edit ?? const SessionEdit();
+    if (!bill) {
+      return _saveEdit(
+        s,
+        old.withChoices(
+          payerId: old.payerId,
+          surcharge: old.surcharge,
+          travelFee: old.travelFee,
+          overtimeGiven: true,
+        ),
+      );
+    }
+    final c = _client();
+    if (c == null) return Future.value();
+    final charge = overtimeCharge(
+      id: _uuid.v4(),
+      client: c,
+      e: s,
+      over: over,
+      biz: ref.read(settingsProvider).business,
+    );
+    return ref
+        .read(addressesProvider.notifier)
+        .replace(c.copyWith(charges: [...c.charges, charge]));
+  }
+
+  Future<bool> _confirm(String title, String body, String yes) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(body),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Keep it'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error,
+              ),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(yes),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  /// Takes a booked session off its date (and the calendar), keeping it
+  /// as Not scheduled until a new day is picked.
+  Future<void> _postpone(SessionRow r) async {
+    final ok = await _confirm(
+      'Postpone this session?',
+      'It comes off the calendar and shows as Not scheduled until you pick '
+          'a new day. Its booking, who pays and any payment stay.',
+      'Postpone',
+    );
+    if (!ok || !mounted) return;
+    await saveBooking(
+      ref,
+      clientId: r.client.id,
+      job: r.session.scheduled!.copyWith(undated: true),
+    );
+  }
+
+  /// Changes which of the client's addresses the booking goes to.
+  Future<void> _pickStops(SessionRow r) async {
+    final booked = r.session.scheduled!;
+    final stops = await showStopsDialog(context, r.client, booked.stops);
+    if (stops == null || !mounted) return;
+    await saveBooking(
+      ref,
+      clientId: r.client.id,
+      job: booked.copyWith(stops: stops),
+    );
+  }
+
+  /// The session's status menu: an upcoming booking can be postponed (no
+  /// date yet) or given a date.
+  void _pickProgress(SessionRow r, SessionProgress p) {
+    final s = r.session;
+    if (p == s.progress) return;
+    if (p == SessionProgress.notScheduled) {
+      _postpone(r);
+    } else if (p == SessionProgress.scheduled) {
+      _begin(_Field.booking, r);
+    }
+  }
+
+  Future<void> _cancelSession(SessionRow r) async {
+    final paid = r.status == BillingStatus.paid;
+    final ok = await _confirm(
+      'Cancel this session?',
+      'It comes off the calendar${paid ? ', and its payment record goes '
+                'too (it\'s marked paid). Refund or move the payment first '
+                'if it was paid ahead' : ''}.',
+      'Cancel session',
+    );
+    if (!ok || !mounted) return;
+    await cancelBooking(
+      ref,
+      clientId: r.client.id,
+      bookingId: r.session.scheduled!.id,
+    );
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _deleteCharge(SessionRow r) async {
+    final ok = await _confirm(
+      'Delete this bill?',
+      '${r.session.charge!.description} · '
+          '${money(r.session.charge!.amount)}',
+      'Delete',
+    );
+    if (!ok || !mounted) return;
+    final c = _client();
+    if (c == null) return;
+    final id = r.session.charge!.id;
+    await ref
+        .read(addressesProvider.notifier)
+        .replace(
+          c.copyWith(
+            charges: [
+              for (final x in c.charges)
+                if (x.id != id) x,
+            ],
+            billing: {
+              for (final e in c.billing.entries)
+                if (e.key != id) e.key: e.value,
+            },
+            sessionEdits: {
+              for (final e in c.sessionEdits.entries)
+                if (e.key != id) e.key: e.value,
+            },
+          ),
+        );
+    if (mounted) Navigator.of(context).pop();
   }
 
   @override
@@ -260,6 +540,10 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
     final fix = s.edit;
     final was = s.recorded ?? s;
     final done = s.state == ClientJobState.completed;
+    final upcoming = s.state == ClientJobState.upcoming;
+    final charge = s.charge;
+    final biz = ref.watch(settingsProvider.select((x) => x.business));
+    final price = priceOf(r.client, s, biz);
     final muted = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
@@ -283,10 +567,13 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
       String value, {
       bool edited = false,
       _Field? edit,
+      Widget? trailing,
     }) => Padding(
-      padding: EdgeInsets.symmetric(vertical: edit == null ? 3 : 0),
+      padding: EdgeInsets.symmetric(
+        vertical: edit == null && trailing == null ? 3 : 0,
+      ),
       child: Row(
-        crossAxisAlignment: edit == null
+        crossAxisAlignment: edit == null && trailing == null
             ? CrossAxisAlignment.start
             : CrossAxisAlignment.center,
         children: [
@@ -305,6 +592,7 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
               ),
             ),
           ),
+          ?trailing,
           if (edit != null)
             IconButton(
               icon: const Icon(Icons.edit_outlined, size: 18),
@@ -388,17 +676,47 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
         onSubmitted: number ? (_) => _save(r) : null,
       ),
     ], canReset: canReset);
+    // Start and end buttons (and the day, for a booking).
+    Widget timeButtons({bool withDay = false}) => Row(
+      children: [
+        if (withDay) ...[
+          Expanded(
+            child: OutlinedButton(
+              onPressed: _pickDay,
+              child: Column(
+                children: [
+                  Text('Day', style: small),
+                  Text(formatShortDate(_day)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        for (final (i, (name, at)) in [
+          (withDay ? 'Start' : 'Started', _start),
+          (withDay ? 'End' : 'Ended', _end),
+        ].indexed) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton(
+              onPressed: () => _pickTime(s, i == 0),
+              child: Column(
+                children: [
+                  Text(name, style: small),
+                  Text(at == null ? 'Set' : formatClock(at)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
     String span(DateTime a, DateTime? b) => b == null
         ? '${formatClock(a)} – now'
         : '${formatClock(a)} – ${formatClock(b)}';
 
     final booked = s.scheduled;
-    final state = switch (s.state) {
-      ClientJobState.upcoming => 'Upcoming',
-      ClientJobState.inProgress => 'In progress',
-      ClientJobState.completed => 'Done',
-    };
-    final colors = billingColors(b.status, theme.colorScheme);
     final link = b.link;
     final timesEdited = fix?.start != null || fix?.end != null;
     // This client's own stops, when there was more than one.
@@ -414,10 +732,27 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
             : null) ??
         (s.recorded ?? s).withClient ??
         s.scheduled?.duration;
+    final payer = payerOf(r.client, s);
+    final over = overtimeOf(r.client, s);
+    final overtimeBill = charge != null
+        ? null
+        : r.client.charges
+              .where((c) => s.billingKeys.contains(c.sessionKey))
+              .firstOrNull;
+    final needs = upcoming ? stillNeeded(r.client, r.status) : const [];
+    final now = ref.read(clockProvider)();
+
+    void openCharge(ClientCharge c) {
+      final row = ref
+          .read(allSessionsProvider)
+          .where((x) => x.session.charge?.id == c.id)
+          .firstOrNull;
+      if (row != null) openSessionDetails(context, row);
+    }
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Session details'),
+        title: Text(charge != null ? 'Bill for extras' : 'Session details'),
         actions: const [RefreshAllButton()],
       ),
       body: PageListView(
@@ -437,7 +772,12 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
             ),
           ),
           Text(
-            '${longDay(s.start)}, ${s.start.year} · $state',
+            [
+              s.undated
+                  ? 'No date yet'
+                  : '${longDay(s.start)}, ${s.start.year}',
+              if (charge != null) 'Extra work',
+            ].join(' · '),
             style: theme.textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
@@ -446,6 +786,41 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              // The session's status: for a booking ahead, a dropdown to
+              // postpone it or give it a date.
+              if (charge == null)
+                upcoming && booked != null
+                    ? PopupMenuButton<SessionProgress>(
+                        tooltip: 'Change session status',
+                        enabled: _editing == null,
+                        initialValue: s.progress,
+                        onSelected: (v) => _pickProgress(r, v),
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: SessionProgress.notScheduled,
+                            child: Text(
+                              s.undated
+                                  ? 'Not scheduled'
+                                  : 'Not scheduled (postpone)',
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: SessionProgress.scheduled,
+                            child: Text(
+                              s.undated
+                                  ? 'Scheduled (pick a day)'
+                                  : 'Scheduled',
+                            ),
+                          ),
+                        ],
+                        child: StatusPill.progress(
+                          context,
+                          s.progress,
+                          dropdown: true,
+                          large: true,
+                        ),
+                      )
+                    : StatusPill.progress(context, s.progress, large: true),
               // The billing status: a dropdown.
               PopupMenuButton<BillingStatus>(
                 tooltip: 'Change billing status',
@@ -456,158 +831,396 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
                   for (final v in BillingStatus.values)
                     PopupMenuItem(value: v, child: Text(v.label)),
                 ],
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(10, 3, 4, 3),
-                  decoration: BoxDecoration(
-                    color: colors.bg,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        b.status.label,
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          color: colors.fg,
-                        ),
-                      ),
-                      Icon(Icons.arrow_drop_down, color: colors.fg),
-                    ],
-                  ),
+                child: StatusPill.billing(
+                  context,
+                  b.status,
+                  dropdown: true,
+                  large: true,
                 ),
               ),
               if (r.amount != null)
                 Text(money(r.amount!), style: theme.textTheme.titleMedium),
+              if (upcoming && booked != null && !booked.undated)
+                Chip(
+                  avatar: Icon(
+                    needs.isEmpty
+                        ? Icons.check_circle_outline
+                        : Icons.error_outline,
+                    size: 18,
+                    color: needs.isEmpty
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.error,
+                  ),
+                  label: Text(
+                    needs.isEmpty ? 'Ready' : 'Needs ${needs.join(' and ')}',
+                  ),
+                  backgroundColor: needsAttention(r, now)
+                      ? theme.colorScheme.errorContainer
+                      : null,
+                ),
             ],
           ),
 
-          heading('Time'),
-          if (booked != null) fact('Booked', span(booked.start, booked.end)),
-          if (booked != null && booked.notes.isNotEmpty)
-            fact('Booking notes', booked.notes),
-          if (_editing == _Field.times)
-            editor(withName, [
-              Row(
-                children: [
-                  for (final (i, (name, at)) in [
-                    ('Started', _start),
-                    ('Ended', _end),
-                  ].indexed) ...[
-                    if (i > 0) const SizedBox(width: 8),
+          // ---------------------------------------- a bill for extra work
+          if (charge != null) ...[
+            heading('The work'),
+            if (_editing == _Field.charge)
+              editor('Bill for extras', [
+                TextField(
+                  controller: _text,
+                  autofocus: true,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'What it was for',
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
                     Expanded(
                       child: OutlinedButton(
-                        onPressed: () => _pickTime(s, i == 0),
+                        onPressed: _pickDay,
                         child: Column(
                           children: [
-                            Text(name, style: small),
-                            Text(at == null ? 'Set' : formatClock(at)),
+                            Text('Day', style: small),
+                            Text(formatShortDate(_day)),
                           ],
                         ),
                       ),
                     ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _amount,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Amount',
+                          prefixText: '\$ ',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
                   ],
+                ),
+              ])
+            else ...[
+              fact('For', charge.description, edit: _Field.charge),
+              fact('Day', formatShortDate(charge.date), edit: _Field.charge),
+              if (charge.minutes != null)
+                fact(
+                  'Time',
+                  '${formatHours(Duration(minutes: charge.minutes!))} at '
+                      '${money(r.client.hourlyRate)}/hr',
+                ),
+              fact('Amount', money(charge.amount), edit: _Field.charge),
+            ],
+          ],
+
+          // ------------------------------------------------- the booking
+          if (charge == null && upcoming && booked != null) ...[
+            heading('Booking'),
+            if (_editing == _Field.booking)
+              editor('Booked', [timeButtons(withDay: true)])
+            else
+              fact(
+                'Booked',
+                '${booked.undated ? 'No date yet' : formatShortDate(booked.start)}'
+                    ' · ${span(booked.start, booked.end)}',
+                edit: _Field.booking,
+              ),
+            fact(
+              r.client.stopsOf(booked).length > 1 ? 'Addresses' : 'Address',
+              [
+                for (final p in sessionPlaces(r.client, r.session))
+                  [p.label, if (p.address.isNotEmpty) p.address].join(' · '),
+              ].join('\n'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (r.client.locations.isNotEmpty)
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      tooltip: 'Change addresses',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _pickStops(r),
+                    ),
+                  if (r.client.placeOf(booked).address.isNotEmpty)
+                    IconButton(
+                      icon: const Icon(Icons.directions_outlined, size: 18),
+                      tooltip: 'Navigate',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        final places = sessionPlaces(r.client, r.session);
+                        if (places.length > 1) {
+                          showAddressDialog(context, r.client.name, places);
+                          return;
+                        }
+                        final p = r.client.placeOf(booked);
+                        openClientLink(
+                          context,
+                          directionsUri(p.address, p.placeId),
+                        );
+                      },
+                    ),
                 ],
               ),
-              if (was.job != null && was.end != null) ...[
-                const SizedBox(height: 4),
-                Text('Recorded ${span(was.start, was.end)}', style: small),
-              ],
-            ], canReset: timesEdited)
-          else if (job != null || timesEdited)
-            fact(
-              withName,
-              span(s.start, s.end),
-              edited: timesEdited,
-              edit: done ? _Field.times : null,
-            )
-          else if (!s.timeTracked)
-            fact(
-              withName,
-              'Not timed (trips only)',
-              edit: done ? _Field.times : null,
-            )
-          else if (booked == null || s.state != ClientJobState.upcoming)
-            fact(
-              withName,
-              'Nothing recorded by the phone',
-              edit: done ? _Field.times : null,
             ),
-          if (timesEdited && was.job != null && _editing != _Field.times)
-            fact('As recorded', span(was.start, was.end)),
-          if (visits.length > 1)
-            for (final v in visits)
+            fact('Rate', '${money(r.client.hourlyRate)}/hr'),
+            if (_editing == _Field.notes)
+              textEditor('Notes', helper: 'About this session', number: false)
+            else
               fact(
-                _placeName(v.client, r.client.name),
-                '${span(v.arrived, v.left)} · '
-                '${formatHours(v.length(job!.end ?? DateTime.now()))}',
+                'Notes',
+                booked.notes.isEmpty ? 'None' : booked.notes,
+                edit: _Field.notes,
               ),
-          if (_editing == _Field.billedTime)
-            textEditor(
-              'Billed time, in hours',
-              hint: 'e.g. 2.5 or 2:30',
-              helper: usualTime == null
-                  ? 'Blank: from the start and end'
-                  : 'Blank: ${formatHours(usualTime)}',
-              canReset: fix?.time != null,
-            )
-          else if (s.time != null || done)
-            fact(
-              'Billed time',
-              s.time == null ? 'Not set' : formatHours(s.time!),
-              edited: fix?.time != null,
-              edit: done ? _Field.billedTime : null,
-            ),
-          if (_editing == _Field.notes)
-            textEditor('Notes', helper: 'About this session', number: false)
-          else if (s.notes.isNotEmpty || done)
-            fact(
-              'Notes',
-              s.notes.isEmpty ? 'None' : s.notes,
-              edit: done ? _Field.notes : null,
-            ),
+          ],
 
-          heading('Driving'),
-          if (s.drives.isNotEmpty)
-            for (final d in s.drives)
+          // ------------------------------------------ time with the client
+          if (charge == null && !upcoming) ...[
+            heading('Time'),
+            if (booked != null) fact('Booked', span(booked.start, booked.end)),
+            if (booked != null && booked.notes.isNotEmpty)
+              fact('Booking notes', booked.notes),
+            if (_editing == _Field.times)
+              editor(withName, [
+                timeButtons(),
+                if (was.job != null && was.end != null) ...[
+                  const SizedBox(height: 4),
+                  Text('Recorded ${span(was.start, was.end)}', style: small),
+                ],
+              ], canReset: timesEdited)
+            else if (job != null || timesEdited)
               fact(
-                d.leg.label,
-                '${formatClock(d.trip.date)} · '
-                '${d.trip.miles.toStringAsFixed(1)} mi'
-                '${d.trip.estimated ? ' (estimate)' : ''}\n'
-                'From ${_where(d.trip.from)}\n'
-                'To ${_where(d.trip.to)}',
+                withName,
+                span(s.start, s.end),
+                edited: timesEdited,
+                edit: done ? _Field.times : null,
               )
-          else if (job != null)
-            fact(
-              'Drives',
-              'Each drive shows here once the phone has the latest '
-                  'version of the app.',
-            ),
-          if (_editing == _Field.miles)
-            textEditor(
-              'Miles driven',
-              helper:
-                  'Blank: as driven (${was.driveMiles.toStringAsFixed(1)} mi)',
-              canReset: fix?.miles != null,
-            )
-          else
-            fact(
-              'Total',
-              s.driveMiles > 0 || fix?.miles != null
-                  ? '${s.driveMiles.toStringAsFixed(1)} mi'
-                  : 'No drives recorded',
-              edited: fix?.miles != null,
-              edit: done ? _Field.miles : null,
-            ),
+            else if (!s.timeTracked)
+              fact(
+                withName,
+                'Not timed (trips only)',
+                edit: done ? _Field.times : null,
+              )
+            else
+              fact(
+                withName,
+                'Nothing recorded by the phone',
+                edit: done ? _Field.times : null,
+              ),
+            if (timesEdited && was.job != null && _editing != _Field.times)
+              fact('As recorded', span(was.start, was.end)),
+            if (visits.length > 1)
+              for (final v in visits)
+                fact(
+                  _placeName(v.client, r.client.name),
+                  '${span(v.arrived, v.left)} · '
+                  '${formatHours(v.length(job!.end ?? DateTime.now()))}',
+                ),
+            if (_editing == _Field.billedTime)
+              textEditor(
+                'Billed time, in hours',
+                hint: 'e.g. 2.5 or 2:30',
+                helper: usualTime == null
+                    ? 'Blank: from the start and end'
+                    : 'Blank: ${formatHours(usualTime)}',
+                canReset: fix?.time != null,
+              )
+            else if (s.time != null || done)
+              fact(
+                'Billed time',
+                s.time == null ? 'Not set' : formatHours(s.time!),
+                edited: fix?.time != null,
+                edit: done ? _Field.billedTime : null,
+              ),
+            // Ran past the booked time: bill it, or give it.
+            if (over != null)
+              Container(
+                margin: const EdgeInsets.symmetric(vertical: 6),
+                padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.tertiaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Text(
+                      'Ran ${formatHours(over)} over the booked time',
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: theme.colorScheme.onTertiaryContainer,
+                      ),
+                    ),
+                    FilledButton(
+                      onPressed: () => _overtime(r, over, bill: true),
+                      child: const Text('Bill it'),
+                    ),
+                    TextButton(
+                      onPressed: () => _overtime(r, over, bill: false),
+                      child: const Text('Give it'),
+                    ),
+                  ],
+                ),
+              ),
+            if (fix?.overtimeGiven ?? false)
+              fact(
+                'Ran over',
+                'Extra time given free',
+                trailing: TextButton(
+                  onPressed: () {
+                    final old = fix!;
+                    _saveEdit(
+                      s,
+                      old.withChoices(
+                        payerId: old.payerId,
+                        surcharge: old.surcharge,
+                        travelFee: old.travelFee,
+                        overtimeGiven: false,
+                      ),
+                    );
+                  },
+                  child: const Text('Undo'),
+                ),
+              ),
+            if (overtimeBill != null)
+              fact(
+                'Extra time',
+                'Billed separately: ${money(overtimeBill.amount)}',
+                trailing: TextButton(
+                  onPressed: () => openCharge(overtimeBill),
+                  child: const Text('Open'),
+                ),
+              ),
+            if (_editing == _Field.notes)
+              textEditor('Notes', helper: 'About this session', number: false)
+            else if (s.notes.isNotEmpty || done)
+              fact(
+                'Notes',
+                s.notes.isEmpty ? 'None' : s.notes,
+                edit: done ? _Field.notes : null,
+              ),
+
+            heading('Driving'),
+            if (s.drives.isNotEmpty)
+              for (final d in s.drives)
+                fact(
+                  d.leg.label,
+                  '${formatClock(d.trip.date)} · '
+                  '${d.trip.miles.toStringAsFixed(1)} mi'
+                  '${d.trip.estimated ? ' (estimate)' : ''}\n'
+                  'From ${_where(d.trip.from)}\n'
+                  'To ${_where(d.trip.to)}',
+                )
+            else if (job != null)
+              fact(
+                'Drives',
+                'Each drive shows here once the phone has the latest '
+                    'version of the app.',
+              ),
+            if (_editing == _Field.miles)
+              textEditor(
+                'Miles driven',
+                helper:
+                    'Blank: as driven (${was.driveMiles.toStringAsFixed(1)} mi)',
+                canReset: fix?.miles != null,
+              )
+            else
+              fact(
+                'Total',
+                s.driveMiles > 0 || fix?.miles != null
+                    ? '${s.driveMiles.toStringAsFixed(1)} mi'
+                    : 'No drives recorded',
+                edited: fix?.miles != null,
+                edit: done ? _Field.miles : null,
+              ),
+          ],
 
           heading('Billing'),
-          fact(
-            'Amount',
-            r.amount == null
-                ? 'Not set'
-                : '${money(r.amount!)}'
-                      '${b.amount == null ? ' at ${money(r.client.hourlyRate)}/hr' : ''}',
-          ),
+          if (_editing == _Field.payer)
+            editor('Paying', [
+              DropdownButtonFormField<String>(
+                initialValue: _payerId,
+                isExpanded: true,
+                decoration: const InputDecoration(isDense: true),
+                items: [
+                  for (final p in r.client.everyone)
+                    DropdownMenuItem(
+                      value: p.id,
+                      child: Text(
+                        [
+                          p.name,
+                          if (p.paysHow.isNotEmpty) p.paysHow,
+                        ].join(' · '),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (id) => setState(() => _payerId = id),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Usually ${r.client.defaultPayer.name}. Set who pays on the '
+                'client\'s page.',
+                style: small,
+              ),
+            ])
+          else
+            fact(
+              'Paying',
+              [
+                payer.name,
+                if (payer.paysHow.isNotEmpty) payer.paysHow,
+              ].join(' · '),
+              edit: _Field.payer,
+            ),
+          if (price != null) ...[
+            fact(
+              'Time',
+              '${formatHours(price.time)} at '
+                  '${money(r.client.hourlyRate)}/hr = ${money(price.base)}',
+            ),
+            if (price.hasSurcharge)
+              fact(
+                'Night & weekend',
+                '${formatHours(Duration(minutes: price.nightMinutes))} at '
+                    '${money(biz.surchargePerHour)}/hr = '
+                    '${money(price.surchargeAmount)}'
+                    '${price.surchargeOn ? '' : ' (taken off)'}',
+                trailing: Switch(
+                  value: price.surchargeOn,
+                  onChanged: _editing == null
+                      ? (v) => _setFee(r, surcharge: v)
+                      : null,
+                ),
+              ),
+            if (price.hasTravelFee)
+              fact(
+                'Travel fee',
+                '${price.extraMiles.toStringAsFixed(1)} extra mi each way = '
+                    '${money(price.travelAmount)}'
+                    '${price.travelOn ? '' : ' (taken off)'}',
+                trailing: Switch(
+                  value: price.travelOn,
+                  onChanged: _editing == null
+                      ? (v) => _setFee(r, travelFee: v)
+                      : null,
+                ),
+              ),
+          ],
+          if (charge == null)
+            fact(
+              b.status == BillingStatus.paid && b.amount != null
+                  ? 'Price'
+                  : 'Amount',
+              price == null
+                  ? (r.amount == null ? 'Not set' : money(r.amount!))
+                  : money(price.total),
+            ),
           if (_editing == _Field.payment)
             editor('Paid', [
               PaymentFields(
@@ -639,25 +1252,64 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
               '${money(link.amount)} · sent ${formatShortDate(link.createdOn)}'
                   '\n${link.url}',
             ),
-          if (b.status != BillingStatus.paid) ...[
-            const SizedBox(height: 16),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: FilledButton.icon(
-                onPressed: () => showSendBillDialog(
-                  context,
-                  clientId: r.client.id,
-                  session: s,
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (b.status != BillingStatus.paid &&
+                  s.state != ClientJobState.inProgress)
+                FilledButton.icon(
+                  onPressed: () => showSendBillDialog(
+                    context,
+                    clientId: r.client.id,
+                    session: s,
+                  ),
+                  icon: const Icon(Icons.send_outlined),
+                  label: Text(
+                    upcoming
+                        ? (b.status == BillingStatus.billed
+                              ? 'Resend pre-pay link'
+                              : 'Send pre-pay link')
+                        : b.status == BillingStatus.billed
+                        ? 'Resend bill'
+                        : 'Send bill',
+                  ),
                 ),
-                icon: const Icon(Icons.send_outlined),
-                label: Text(
-                  b.status == BillingStatus.billed
-                      ? 'Resend bill'
-                      : 'Send bill',
+              if (upcoming && booked != null)
+                OutlinedButton.icon(
+                  onPressed: _editing == null
+                      ? () => booked.undated
+                            ? _begin(_Field.booking, r)
+                            : _postpone(r)
+                      : null,
+                  icon: Icon(
+                    booked.undated
+                        ? Icons.event_available_outlined
+                        : Icons.event_repeat_outlined,
+                  ),
+                  label: Text(booked.undated ? 'Pick a day' : 'Postpone'),
                 ),
-              ),
-            ),
-          ],
+              if (upcoming && booked != null)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: theme.colorScheme.error,
+                  ),
+                  onPressed: _editing == null ? () => _cancelSession(r) : null,
+                  icon: const Icon(Icons.event_busy_outlined),
+                  label: const Text('Cancel session'),
+                ),
+              if (charge != null)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: theme.colorScheme.error,
+                  ),
+                  onPressed: _editing == null ? () => _deleteCharge(r) : null,
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Delete bill'),
+                ),
+            ],
+          ),
         ],
       ),
     );
@@ -709,28 +1361,3 @@ bool _sameMinute(DateTime? a, DateTime? b) => a == null || b == null
 void openSessionDetails(BuildContext context, SessionRow row) => Navigator.of(
   context,
 ).push(MaterialPageRoute<void>(builder: (_) => SessionDetailsPage(row: row)));
-
-/// A small text button: "Details", which opens a session's details, or
-/// another small action for a session row.
-class DetailsButton extends StatelessWidget {
-  const DetailsButton({
-    super.key,
-    required this.onPressed,
-    this.label = 'Details',
-  });
-
-  final VoidCallback onPressed;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => TextButton(
-    style: TextButton.styleFrom(
-      visualDensity: VisualDensity.compact,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      minimumSize: const Size(0, 32),
-      textStyle: Theme.of(context).textTheme.labelMedium,
-    ),
-    onPressed: onPressed,
-    child: Text(label),
-  );
-}

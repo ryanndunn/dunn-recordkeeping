@@ -139,7 +139,7 @@ class AndroidGoogleAccountService implements GoogleAccountService {
   @override
   Future<http.Client?> access(String scope) async {
     final email = rememberedEmail();
-    return email == null ? null : _clientFor([scope], email);
+    return email == null ? null : _clientFor(scopesFor(scope), email);
   }
 
   @override
@@ -149,8 +149,8 @@ class AndroidGoogleAccountService implements GoogleAccountService {
       final account =
           await _signIn.attemptLightweightAuthentication() ??
           await _signIn.authenticate(scopeHint: googleScopes);
-      await account.authorizationClient.authorizeScopes([scope]);
-      final client = await _clientFor([scope], account.email);
+      await account.authorizationClient.authorizeScopes(scopesFor(scope));
+      final client = await _clientFor(scopesFor(scope), account.email);
       if (client == null) {
         throw const GoogleAccountException('Access wasn\'t granted.');
       }

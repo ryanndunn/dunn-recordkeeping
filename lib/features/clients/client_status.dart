@@ -27,6 +27,7 @@ double? parseRate(String text) {
 IconData statusIcon(ClientStatus s) => switch (s) {
   ClientStatus.newClient => Icons.fiber_new_outlined,
   ClientStatus.consultation => Icons.event_outlined,
+  ClientStatus.consultationScheduled => Icons.event_available_outlined,
   ClientStatus.policyDoc => Icons.edit_document,
   ClientStatus.active => Icons.check_circle,
   ClientStatus.archived => Icons.inventory_2_outlined,
@@ -40,7 +41,9 @@ IconData statusIcon(ClientStatus s) => switch (s) {
         scheme.brightness == Brightness.dark
             ? (bg: const Color(0xFF7A2950), fg: const Color(0xFFFFD9E6))
             : (bg: const Color(0xFFFFD9E6), fg: const Color(0xFF7A2950)),
-      ClientStatus.consultation || ClientStatus.policyDoc => (
+      ClientStatus.consultation ||
+      ClientStatus.consultationScheduled ||
+      ClientStatus.policyDoc => (
         bg: scheme.tertiaryContainer,
         fg: scheme.onTertiaryContainer,
       ),

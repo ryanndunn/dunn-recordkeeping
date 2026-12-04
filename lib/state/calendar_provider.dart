@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:googleapis/calendar/v3.dart' as gcal;
 import 'package:http/http.dart' as http;
 
+import '../services/consultations.dart';
 import '../services/google_account.dart';
 import '../services/google_calendar.dart';
 import 'providers.dart';
+import 'session_calendar.dart';
 
 /// Reads calendars with a client that has [calendarScope] (overridden in
 /// tests).
@@ -103,6 +105,8 @@ class CalendarNotifier extends Notifier<CalendarState> {
       _client = await account.grantAccess(calendarScope);
       state = state.copyWith(connected: true, clearError: true);
       await refresh();
+      // Sessions waiting for access go on the calendar now.
+      await ref.read(sessionCalendarProvider.notifier).flush();
     } on GoogleAccountException catch (e) {
       if (!e.cancelled) state = state.copyWith(error: e.message);
     }
@@ -141,6 +145,26 @@ class CalendarNotifier extends Notifier<CalendarState> {
     );
   }
 
+  /// Marks clients who booked a consultation, and puts sessions booked
+  /// on a device without calendar access on the sessions calendar.
+  Future<void> _afterLoad(
+    List<CalendarEvent> events,
+    DateTime from,
+    DateTime to,
+  ) async {
+    final now = ref.read(clockProvider)();
+    final booked = consultationsBooked(
+      ref.read(addressesProvider),
+      bookedByEmail(events, now),
+    );
+    for (final c in booked) {
+      await ref.read(addressesProvider.notifier).replace(c);
+    }
+    await ref
+        .read(sessionCalendarProvider.notifier)
+        .fillMissing(events, from, to);
+  }
+
   Future<void> setShown(CalendarInfo calendar, bool shown) async {
     final ids = {
       for (final c in state.calendars)
@@ -177,13 +201,30 @@ class CalendarNotifier extends Notifier<CalendarState> {
         for (final c in calendars)
           if (shown.isShown(c)) c.id,
       ];
-      final events = await source.events(ids, from, to);
+      // The sessions calendar too, to see which sessions are on it.
+      final sessions = ref.read(settingsProvider).business.sessionsCalendarId;
+      final events = await source.events(
+        [
+          ...ids,
+          if (sessions != null &&
+              !ids.contains(sessions) &&
+              calendars.any((c) => c.id == sessions))
+            sessions,
+        ],
+        from,
+        to,
+      );
       state = shown.copyWith(
-        events: events,
+        events: [
+          for (final e in events)
+            // Another calendar's events are only for this check.
+            if (ids.contains(e.calendarId) || e.sessionId != null) e,
+        ],
         from: from,
         to: to,
         loading: false,
       );
+      await _afterLoad(events, from, to);
     } on gcal.DetailedApiRequestError catch (e) {
       state = state.copyWith(
         loading: false,
@@ -201,3 +242,12 @@ class CalendarNotifier extends Notifier<CalendarState> {
     }
   }
 }
+
+/// Consultations booked on the calendar (appointment schedule bookings),
+/// by guest email → when: for showing on leads.
+final bookedConsultationsProvider = Provider<Map<String, DateTime>>(
+  (ref) => bookedByEmail(
+    ref.watch(calendarProvider.select((s) => s.events)),
+    ref.read(clockProvider)(),
+  ),
+);

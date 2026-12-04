@@ -4,7 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../background/job_watcher.dart';
 import 'calendar_provider.dart';
 import 'providers.dart';
+import 'session_alarms_provider.dart';
+import 'session_calendar.dart';
 import 'stripe_provider.dart';
+import 'travel_measures.dart';
 
 final refreshAllProvider = NotifierProvider<RefreshAllNotifier, bool>(
   RefreshAllNotifier.new,
@@ -17,7 +20,9 @@ class RefreshAllNotifier extends Notifier<bool> {
 
   /// Picks up everything new: trips and sessions the phone logged in the
   /// background, the other device's changes, leads and form responses,
-  /// the spreadsheet, Stripe payments and the calendar.
+  /// the spreadsheet, Stripe payments and the calendar. Then sessions
+  /// waiting to go on the calendar, the phone's reminders, and drives to
+  /// measure for the travel fee.
   Future<void> run() async {
     if (state) return;
     state = true;
@@ -49,6 +54,15 @@ class RefreshAllNotifier extends Notifier<bool> {
           () => ref.read(calendarProvider.notifier).refresh(),
         );
       }
+      await step(
+        'sessions calendar',
+        () => ref.read(sessionCalendarProvider.notifier).flush(),
+      );
+      await step(
+        'reminders',
+        () => ref.read(sessionAlarmsProvider).reschedule(),
+      );
+      await step('drives', () => ref.read(travelMeasuresProvider).run());
     } finally {
       state = false;
     }

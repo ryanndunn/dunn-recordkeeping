@@ -130,7 +130,11 @@ Widget _sessionOption(
   StripePayment payment,
 ) {
   final billing = billingFor(client, s);
-  final amount = sessionAmount(client, s);
+  final amount = sessionAmount(
+    client,
+    s,
+    ProviderScope.containerOf(context).read(settingsProvider).business,
+  );
   final takenByOther =
       billing.stripeId != null && billing.stripeId != payment.id;
   return SimpleDialogOption(

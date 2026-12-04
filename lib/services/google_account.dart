@@ -8,10 +8,20 @@ const googleScopes = <String>[
   'https://www.googleapis.com/auth/drive.appdata',
 ];
 
-/// Read-only access to Google Calendar events, for the Calendar tab.
-/// Asked for separately, from the Calendar tab, so signing in and syncing
-/// never depend on it.
+/// Access to Google Calendar, for the Calendar tab: reading calendars and
+/// events, and putting sessions on the sessions calendar. Asked for
+/// separately, from the Calendar tab, so signing in and syncing never
+/// depend on it. Granted together with [calendarWriteScope].
 const calendarScope = 'https://www.googleapis.com/auth/calendar.readonly';
+
+/// Adding, moving and removing events (sessions), asked for along with
+/// [calendarScope].
+const calendarWriteScope = 'https://www.googleapis.com/auth/calendar.events';
+
+/// The Google scopes behind one extra permission.
+List<String> scopesFor(String scope) => scope == calendarScope
+    ? const [calendarScope, calendarWriteScope]
+    : [scope];
 
 /// A signed-in Google account, with an HTTP client that adds (and keeps
 /// fresh) the access token on every request.

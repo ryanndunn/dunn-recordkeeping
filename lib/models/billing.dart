@@ -25,6 +25,31 @@ enum PaymentMethod {
   bool get isStripe => name.startsWith('stripe');
 }
 
+/// How a paying contact likes to pay, set on the client's page.
+enum PreferredPayment {
+  cash('Cash'),
+  check('Check'),
+  venmo('Venmo'),
+  creditCard('Credit card'),
+  zelle('Zelle');
+
+  const PreferredPayment(this.label);
+  final String label;
+
+  /// How a payment this way is recorded (a credit card goes through
+  /// Stripe).
+  PaymentMethod get method => switch (this) {
+    cash => PaymentMethod.cash,
+    check => PaymentMethod.check,
+    venmo => PaymentMethod.venmo,
+    creditCard => PaymentMethod.stripeCard,
+    zelle => PaymentMethod.zelle,
+  };
+
+  static PreferredPayment? byName(Object? name) =>
+      values.where((p) => p.name == name).firstOrNull;
+}
+
 /// The billing status of one session (and how it was paid, once paid).
 class SessionBilling {
   const SessionBilling({

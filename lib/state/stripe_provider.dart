@@ -272,7 +272,12 @@ class StripeNotifier extends Notifier<StripeState> {
       }
       final who = matchPerson(email: p.email, name: p.name, clients: clients);
       if (who == null) continue;
-      final session = pickSession(p, who.client, sessionsOf(who.client.id));
+      final session = pickSession(
+        p,
+        who.client,
+        sessionsOf(who.client.id),
+        ref.read(settingsProvider).business,
+      );
       if (session == null) continue;
       await link(p, who.client.id, session, automatic: true);
     }

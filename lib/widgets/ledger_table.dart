@@ -14,9 +14,30 @@ String money(double v) {
   return '${neg ? '-' : ''}\$$buf.$c';
 }
 
+/// The light shade on every other row of a table or list ([i] from 0).
+Color? stripeColor(ColorScheme scheme, int i) =>
+    i.isOdd ? scheme.onSurface.withValues(alpha: 0.045) : null;
+
+/// [child] (a list row) shaded if it's an odd row, keeping its tap ripple.
+Widget striped(BuildContext context, int i, Widget child) {
+  final color = stripeColor(Theme.of(context).colorScheme, i);
+  return color == null ? child : Material(color: color, child: child);
+}
+
 /// A table on wide windows; a list of rows on a phone. Tapping a heading
 /// sorts by it (again to reverse, a third time for the usual order); on a
-/// phone a Sort menu does the same.
+/// phone a Sort menu does the same. Every other row is lightly shaded, and
+/// rows that need attention ([warn]) are tinted red.
+/// One row of a [LedgerTable] (see [LedgerTable.rows]).
+typedef LedgerRow = ({
+  List<String> cells,
+  VoidCallback onTap,
+  Widget? action,
+  VoidCallback? onName,
+  bool warn,
+  Map<int, Widget>? widgets,
+});
+
 class LedgerTable extends StatefulWidget {
   const LedgerTable({
     super.key,
@@ -24,6 +45,8 @@ class LedgerTable extends StatefulWidget {
     required this.rows,
     required this.empty,
     this.titleColumn = 1,
+    this.nameColumn = 1,
+    this.amountColumn = true,
     this.limit,
   });
 
@@ -32,21 +55,22 @@ class LedgerTable extends StatefulWidget {
   /// On a phone, the cell each row's title shows (the rest go under it).
   final int titleColumn;
 
+  /// The cell that rows' [onName] opens (e.g. the client's name).
+  final int nameColumn;
+
+  /// The last column is an amount: right-aligned, sorted as a number, and
+  /// on a phone shown at the end of each row.
+  final bool amountColumn;
+
   /// Show only this many rows (after sorting), with a Show all button.
   final int? limit;
 
   /// Cells (the last is the amount), what a tap does, a button for the
-  /// row (e.g. Send bill), and what tapping the name (the second cell)
-  /// does instead, e.g. open the client.
-  final List<
-    ({
-      List<String> cells,
-      VoidCallback onTap,
-      Widget? action,
-      VoidCallback? onName,
-    })
-  >
-  rows;
+  /// row (e.g. Send bill), what tapping the name ([nameColumn]) does
+  /// instead, e.g. open the client, whether it needs attention, and
+  /// widgets shown in place of some cells (by column; the cell's text
+  /// still sorts it).
+  final List<LedgerRow> rows;
   final String empty;
 
   @override
@@ -54,8 +78,13 @@ class LedgerTable extends StatefulWidget {
 }
 
 /// What a cell sorts by: the first column is a date (mm/dd/yy), the last
-/// an amount ("—" for none); the rest sort as text.
-Comparable<Object>? ledgerSortKey(String cell, int column, int columns) {
+/// an amount ("—" for none) unless not [amount]; the rest sort as text.
+Comparable<Object>? ledgerSortKey(
+  String cell,
+  int column,
+  int columns, {
+  bool amount = true,
+}) {
   if (column == 0) {
     final m = RegExp(r'^(\d{2})/(\d{2})/(\d{2})$').firstMatch(cell);
     if (m != null) {
@@ -66,7 +95,8 @@ Comparable<Object>? ledgerSortKey(String cell, int column, int columns) {
       );
     }
   }
-  if (column == columns - 1) {
+  if (column == 0) return null;
+  if (amount && column == columns - 1) {
     return double.tryParse(cell.replaceAll(RegExp(r'[^0-9.\-]'), ''));
   }
   return cell.isEmpty ? null : cell.toLowerCase();
@@ -79,14 +109,15 @@ List<T> sortLedgerRows<T>(
   List<String> Function(T row) cellsOf,
   int? column, {
   required bool ascending,
+  bool amountLast = true,
 }) {
   if (column == null) return rows;
   final indexed = rows.indexed.toList();
   indexed.sort((a, b) {
     final ca = cellsOf(a.$2);
     final cb = cellsOf(b.$2);
-    final ka = ledgerSortKey(ca[column], column, ca.length);
-    final kb = ledgerSortKey(cb[column], column, cb.length);
+    final ka = ledgerSortKey(ca[column], column, ca.length, amount: amountLast);
+    final kb = ledgerSortKey(cb[column], column, cb.length, amount: amountLast);
     if (ka == null || kb == null) {
       if (ka == null && kb == null) return a.$1.compareTo(b.$1);
       return ka == null ? 1 : -1;
@@ -98,6 +129,102 @@ List<T> sortLedgerRows<T>(
 }
 
 class _LedgerTableState extends State<LedgerTable> {
+  /// On a phone, one row as a small card: its title (and amount) on top,
+  /// then every other column under its heading, two or three across.
+  Widget _phoneRow(
+    LedgerRow r, {
+    required Color? color,
+    required double width,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final title = widget.titleColumn;
+    final last = r.cells.length - 1;
+    final fields = [
+      for (var i = 0; i < r.cells.length; i++)
+        if (i != title && !(widget.amountColumn && i == last)) i,
+    ];
+    const gap = 12.0;
+    final inner = width - 24;
+    final across = inner >= 480 ? 3 : 2;
+    final fieldWidth = ((inner - gap * (across - 1)) / across).floorToDouble();
+    final heading = theme.textTheme.labelSmall?.copyWith(
+      color: scheme.onSurfaceVariant,
+    );
+    Widget value(int i) {
+      final w = r.widgets?[i];
+      if (w != null) return w;
+      if (i == widget.nameColumn && r.onName != null) {
+        return NameCell(r.cells[i], onTap: r.onName);
+      }
+      return Text(r.cells[i].isEmpty ? '—' : r.cells[i]);
+    }
+
+    return Material(
+      color: color ?? Colors.transparent,
+      child: InkWell(
+        onTap: r.onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: DefaultTextStyle.merge(
+                      style: theme.textTheme.titleMedium,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child:
+                            r.widgets?[title] ??
+                            NameCell(
+                              r.cells[title].isEmpty ? '—' : r.cells[title],
+                              onTap: title == widget.nameColumn
+                                  ? r.onName
+                                  : null,
+                            ),
+                      ),
+                    ),
+                  ),
+                  if (widget.amountColumn)
+                    Text(r.cells[last], style: theme.textTheme.titleMedium),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: gap,
+                runSpacing: 8,
+                children: [
+                  for (final i in fields)
+                    SizedBox(
+                      width: fieldWidth,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(widget.headers[i], style: heading),
+                          const SizedBox(height: 2),
+                          value(i),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+              if (r.action != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: r.action,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   int? _column;
   bool _ascending = true;
   bool _all = false;
@@ -125,6 +252,7 @@ class _LedgerTableState extends State<LedgerTable> {
       (r) => r.cells,
       _column,
       ascending: _ascending,
+      amountLast: widget.amountColumn,
     );
     final limit = widget.limit;
     final cut = !_all && limit != null && sorted.length > limit;
@@ -148,6 +276,10 @@ class _LedgerTableState extends State<LedgerTable> {
             ],
           );
     final arrow = _ascending ? Icons.arrow_upward : Icons.arrow_downward;
+    // Every other row shaded; rows needing attention tinted red.
+    Color? shade(int i, bool warn) => warn
+        ? scheme.errorContainer.withValues(alpha: 0.6)
+        : stripeColor(scheme, i);
     if (rows.isEmpty) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 24),
@@ -160,7 +292,9 @@ class _LedgerTableState extends State<LedgerTable> {
           // Row buttons need room beside the columns, or the text columns
           // get squeezed to nothing.
           final buttons = rows.any((r) => r.action != null);
-          final wide = constraints.maxWidth >= (buttons ? 820 : 640);
+          final wide =
+              constraints.maxWidth >= (buttons ? 820 : 640) &&
+              constraints.maxWidth >= headers.length * 115;
           if (!wide) {
             final list = Card.outlined(
               margin: EdgeInsets.zero,
@@ -169,35 +303,10 @@ class _LedgerTableState extends State<LedgerTable> {
                 children: [
                   for (final (i, r) in rows.indexed) ...[
                     if (i > 0) const Divider(height: 1),
-                    ListTile(
-                      onTap: r.onTap,
-                      title: Align(
-                        alignment: Alignment.centerLeft,
-                        child: NameCell(
-                          r.cells[widget.titleColumn].isEmpty
-                              ? '—'
-                              : r.cells[widget.titleColumn],
-                          onTap: widget.titleColumn == 1 ? r.onName : null,
-                        ),
-                      ),
-                      subtitle: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            [
-                              for (final (i, c) in r.cells.indexed)
-                                if (i != widget.titleColumn &&
-                                    i != r.cells.length - 1)
-                                  c,
-                            ].where((c) => c.isNotEmpty).join(' · '),
-                          ),
-                          ?r.action,
-                        ],
-                      ),
-                      trailing: Text(
-                        r.cells.last,
-                        style: theme.textTheme.titleMedium,
-                      ),
+                    _phoneRow(
+                      r,
+                      color: shade(i, r.warn),
+                      width: constraints.maxWidth,
                     ),
                   ],
                 ],
@@ -268,7 +377,8 @@ class _LedgerTableState extends State<LedgerTable> {
                           child: Row(
                             // The amount column, even with a button column
                             // after it.
-                            mainAxisAlignment: i == headers.length - 1
+                            mainAxisAlignment:
+                                widget.amountColumn && i == headers.length - 1
                                 ? MainAxisAlignment.end
                                 : MainAxisAlignment.start,
                             children: [
@@ -306,7 +416,8 @@ class _LedgerTableState extends State<LedgerTable> {
               defaultVerticalAlignment: TableCellVerticalAlignment.middle,
               columnWidths: {
                 0: const FixedColumnWidth(100),
-                headers.length - 1: const FixedColumnWidth(120),
+                if (widget.amountColumn)
+                  headers.length - 1: const FixedColumnWidth(120),
                 if (actions) headers.length: const IntrinsicColumnWidth(),
               },
               border: TableBorder(
@@ -314,8 +425,9 @@ class _LedgerTableState extends State<LedgerTable> {
               ),
               children: [
                 headerRow([...headers, if (actions) '']),
-                for (final r in rows)
+                for (final (n, r) in rows.indexed)
                   TableRow(
+                    decoration: BoxDecoration(color: shade(n, r.warn)),
                     children: [
                       for (final (i, c) in r.cells.indexed)
                         TableRowInkWell(
@@ -325,16 +437,28 @@ class _LedgerTableState extends State<LedgerTable> {
                               horizontal: 12,
                               vertical: 10,
                             ),
-                            child: i == 1 && r.onName != null
+                            child: r.widgets?[i] != null
+                                ? Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: r.widgets![i],
+                                  )
+                                : i == widget.nameColumn && r.onName != null
                                 ? Align(
                                     alignment: Alignment.centerLeft,
                                     child: NameCell(c, onTap: r.onName),
                                   )
                                 : Text(
                                     c,
-                                    textAlign: i == r.cells.length - 1
+                                    textAlign:
+                                        widget.amountColumn &&
+                                            i == r.cells.length - 1
                                         ? TextAlign.right
                                         : TextAlign.left,
+                                    style: r.warn
+                                        ? TextStyle(
+                                            color: scheme.onErrorContainer,
+                                          )
+                                        : null,
                                   ),
                           ),
                         ),

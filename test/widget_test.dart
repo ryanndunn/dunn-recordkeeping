@@ -608,6 +608,8 @@ void main() {
     await tester.tap(find.text('9 Elm St'));
     await tester.pumpAndSettle();
     expect(addButton().onPressed, isNotNull);
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Add'));
     await tester.pumpAndSettle();
 
@@ -631,7 +633,25 @@ void main() {
     await openClientsTab(tester);
     await tester.tap(find.text('Clinic'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('at Storage unit'), findsOneWidget);
+    // Its sessions table names the address it was at; tapping it shows
+    // the full address, with directions.
+    final where = find.descendant(
+      of: find.byTooltip('Full address and directions'),
+      matching: find.text('Storage unit'),
+    );
+    expect(where, findsOneWidget);
+    // Out of the way of the "Logged" message.
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger).first)
+        .clearSnackBars();
+    await tester.ensureVisible(where);
+    await tester.pumpAndSettle();
+    await tester.tap(where);
+    await tester.pumpAndSettle();
+    expect(find.text('Clinic · Storage unit'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Navigate'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
 
     // Removing the address keeps the trip.
     await tester.tap(find.byTooltip('Edit Storage unit'));
@@ -879,50 +899,62 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('No sessions yet'), findsOneWidget);
 
-    // Book one for tomorrow (the default), 9:00 AM to noon.
-    await tester.tap(find.text('Schedule a session'));
+    // Book one for tomorrow (the default, a Sunday), 9:00 AM to noon.
+    await tester.tap(find.widgetWithText(FloatingActionButton, 'Add session'));
     await tester.pumpAndSettle();
-    expect(find.text('3 h 00 m at \$75/hour = \$225'), findsOneWidget);
+    expect(find.text('Add session · Clinic'), findsOneWidget);
+    expect(find.text('3 h 00 m at \$75/hour = \$225.00'), findsOneWidget);
+    // Sunday: the weekend surcharge, on unless taken off.
+    expect(find.text('Night & weekend surcharge: \$30.00'), findsOneWidget);
+    expect(find.text('Total \$255.00'), findsOneWidget);
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Total \$225.00'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'Notes (optional)'),
       'Garage clean-out',
     );
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Add session'));
     await tester.pumpAndSettle();
     expect(find.text('Upcoming'), findsOneWidget);
     expect(find.text('1 · \$225.00'), findsOneWidget);
     expect(find.text('11/15/26'), findsOneWidget);
-    expect(
-      find.textContaining('9:00 AM – 12:00 PM · Garage clean-out'),
-      findsOneWidget,
-    );
+    expect(find.text('Scheduled'), findsOneWidget);
+    expect(find.text('Need to bill'), findsOneWidget, reason: 'its billing');
+    expect(find.text('\$75/hr'), findsOneWidget);
 
-    // Clients pre-pay: tap it and mark it paid by Venmo.
+    // Tapping it opens its details. Clients pre-pay: mark it paid by Venmo.
     await tester.ensureVisible(find.text('11/15/26'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('11/15/26'));
     await tester.pumpAndSettle();
+    expect(find.text('Garage clean-out'), findsOneWidget);
+    expect(find.text('Needs policy doc and pre-pay'), findsOneWidget);
+    expect(find.text('Send pre-pay link'), findsOneWidget);
+    await tester.tap(find.byTooltip('Change billing status'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Paid').last);
     await tester.pumpAndSettle();
-    FilledButton save() => tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Save').last,
-    );
-    expect(save().onPressed, isNull, reason: 'paid needs a method');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Pick how it was paid.'), findsOneWidget);
     await tester.tap(find.text('Venmo'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
     await tester.pumpAndSettle();
     // Still upcoming, now paid.
-    expect(find.textContaining('Paid by Venmo'), findsOneWidget);
-    expect(find.text('Need to bill'), findsNothing);
-    expect(find.text('Send bill'), findsNothing);
+    expect(find.text('Needs policy doc'), findsOneWidget);
+    expect(find.text('Send pre-pay link'), findsNothing);
 
     // Cancel it.
-    await tester.tap(find.text('Edit booking'));
+    await tester.ensureVisible(find.text('Cancel session'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel session'));
     await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Cancel session'));
+    await tester.pumpAndSettle();
     expect(find.text('Upcoming'), findsNothing);
+    expect(find.textContaining('No sessions yet'), findsOneWidget);
   });
 
   testWidgets('a client can have more contacts, found by search', (
@@ -1018,18 +1050,20 @@ void main() {
     final top = tester.getTopLeft(saturday);
     await tester.tapAt(top + const Offset(20, 14 * 48 + 10));
     await tester.pumpAndSettle();
-    expect(find.text('Book a session at 2:00 PM, Sat 11/14'), findsOneWidget);
-    await tester.tap(find.text('Dentist'));
+    expect(find.text('Sat 11/14/26'), findsOneWidget);
+    expect(find.text('2:00 PM'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('addSessionClient')));
     await tester.pumpAndSettle();
-    expect(find.text('Schedule a session · Dentist'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.tap(find.text('Dentist').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Add session'));
     await tester.pumpAndSettle();
     expect(find.text('Dentist\n2:00 PM – 5:00 PM'), findsOneWidget);
 
-    // Tapping a session opens the client.
+    // Tapping a session opens its details.
     await tester.tap(find.text('Clinic\n1:00 PM – 3:00 PM'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(AppBar, 'Clinic'), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'Session details'), findsOneWidget);
     expect(find.byType(NavigationBar), findsOneWidget);
   });
 
@@ -1180,10 +1214,11 @@ void main() {
     await tester.ensureVisible(find.text('11/10/26'));
     await tester.tap(find.text('11/10/26'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Change billing status'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Billed').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
-    await tester.pumpAndSettle();
+    await goBack(tester);
     await goBack(tester);
 
     expect(find.text('Unpaid bill · \$225'), findsOneWidget);
@@ -1218,8 +1253,9 @@ void main() {
     expect(find.text('To bill · \$225'), findsOneWidget);
     await tester.tap(find.text('Clinic'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Details'));
-    await tester.tap(find.text('Details'));
+    // Tapping the session opens its details.
+    await tester.ensureVisible(find.text('11/10/26'));
+    await tester.tap(find.text('11/10/26'));
     await tester.pumpAndSettle();
     expect(find.text('Stops at clients'), findsNothing);
     expect(find.text('Edit session'), findsNothing, reason: 'edited in place');
@@ -1312,13 +1348,11 @@ void main() {
     await tester.tap(find.text('Clinic'));
     await tester.pumpAndSettle();
     // Its details open from the client's page too.
-    await tester.ensureVisible(find.text('Details'));
-    await tester.tap(find.text('Details'));
-    await tester.pumpAndSettle();
-    expect(find.text('Session details'), findsOneWidget);
-    await goBack(tester);
     await tester.ensureVisible(find.text('11/10/26'));
     await tester.tap(find.text('11/10/26'));
+    await tester.pumpAndSettle();
+    expect(find.text('Session details'), findsOneWidget);
+    await tester.tap(find.byTooltip('Change billing status'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Paid').last);
     await tester.pumpAndSettle();
@@ -1327,6 +1361,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
     await tester.pumpAndSettle();
+    await goBack(tester);
     await goBack(tester);
 
     await tester.tap(find.text('Billing').last);
@@ -1337,10 +1372,10 @@ void main() {
       find.text('Nothing to bill. Every session is billed or paid.'),
       findsOneWidget,
     );
-    expect(find.textContaining('Zelle · paid'), findsOneWidget);
+    expect(find.text('Completed'), findsOneWidget);
 
-    // The session's full details.
-    await tester.tap(find.widgetWithText(TextButton, 'Details'));
+    // Tapping it opens the session's full details.
+    await tester.tap(find.text('Completed'));
     await tester.pumpAndSettle();
     expect(find.text('Session details'), findsOneWidget);
     expect(find.text('9:00 AM – 12:00 PM'), findsOneWidget, reason: 'booked');
@@ -1351,7 +1386,11 @@ void main() {
     await goBack(tester);
 
     // Headings sort: up, down, then back to the usual order.
-    final amount = find.text('Amount').last;
+    // Eight columns need a wide window for the table (not the phone list).
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpAndSettle();
+    final amount = find.text('Rate').last;
     expect(find.byIcon(Icons.unfold_more), findsWidgets, reason: 'sortable');
     await tester.tap(amount);
     await tester.pump();

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mileage_log/models/business_settings.dart';
 import 'package:mileage_log/models/job.dart';
 import 'package:mileage_log/models/place.dart';
 import 'package:mileage_log/models/saved_address.dart';
@@ -124,7 +125,11 @@ void main() {
       expect(edited.notes, 'Parking was far');
       expect(edited.recorded?.start, before.start, reason: 'kept');
       expect(edited.billingKeys, before.billingKeys, reason: 'same session');
-      expect(sessionAmount(jane, edited), 240, reason: '3 hours at \$80');
+      expect(
+        sessionAmount(jane, edited, const BusinessSettings()),
+        240,
+        reason: '3 hours at \$80',
+      );
     });
 
     test('a billed time wins over the start and end', () {
@@ -136,7 +141,7 @@ void main() {
         ),
       ).single;
       expect(edited.time, const Duration(hours: 1, minutes: 30));
-      expect(sessionAmount(jane, edited), 120);
+      expect(sessionAmount(jane, edited, const BusinessSettings()), 120);
     });
   });
 }

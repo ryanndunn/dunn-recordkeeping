@@ -1,10 +1,23 @@
+import '../models/business_settings.dart';
 import '../models/job.dart';
 import '../models/place.dart';
 import '../models/saved_address.dart';
 import '../models/trip.dart';
+import 'pricing.dart';
 import 'start_point.dart';
 
 enum ClientJobState { upcoming, inProgress, completed }
+
+/// Where a session is in happening, shown beside its billing status.
+enum SessionProgress {
+  notScheduled('Not scheduled'),
+  scheduled('Scheduled'),
+  inProgress('In progress'),
+  completed('Completed');
+
+  const SessionProgress(this.label);
+  final String label;
+}
 
 /// What a drive was to a client's session.
 enum DriveLeg {
@@ -58,7 +71,8 @@ List<SessionDrive> clientDrives(
 }
 
 /// One job on a client's page: booked ahead (upcoming), running now, or
-/// done.
+/// done. Also used for a bill for extra work ([charge]), so those list,
+/// bill and get paid like sessions.
 class ClientJobEntry {
   const ClientJobEntry({
     required this.state,
@@ -76,7 +90,13 @@ class ClientJobEntry {
     this.edit,
     this.recorded,
     this.day,
+    this.charge,
   }) : driveMiles = driveMiles ?? miles;
+
+  /// A bill for extra work (not a session), if that's what this is.
+  final ClientCharge? charge;
+
+  bool get isCharge => charge != null;
 
   final ClientJobState state;
 
@@ -131,14 +151,17 @@ class ClientJobEntry {
   /// Keys this session's billing may be saved under, the one to save
   /// under first: the booking, the recorded session, or the day.
   List<String> get billingKeys => [
+    if (charge != null) charge!.id,
     if (scheduled != null) scheduled!.id,
     if (job != null) job!.id,
-    if (scheduled == null && job == null)
+    if (scheduled == null && job == null && charge == null)
       'day:${(day ?? start).year}-${(day ?? start).month}-${(day ?? start).day}',
   ];
 
   /// Time with the client: as corrected, as recorded, else as booked.
-  Duration? get time => edit?.time ?? withClient ?? scheduled?.duration;
+  Duration? get time => charge != null
+      ? (charge!.minutes == null ? null : Duration(minutes: charge!.minutes!))
+      : edit?.time ?? withClient ?? scheduled?.duration;
 
   /// True if [edit] changes the time billed.
   bool get timeEdited =>
@@ -166,11 +189,25 @@ class ClientJobEntry {
       edit: e,
       recorded: this,
       day: day ?? start,
+      charge: charge,
     );
   }
 
   /// Scheduled, but no trip to the client was recorded that day.
   bool get noTrips => job == null && timeTracked && scheduled != null;
+
+  /// Booked, but with no date yet.
+  bool get undated => scheduled?.undated ?? false;
+
+  /// Not scheduled (no date yet), scheduled, in progress or completed. A
+  /// bill for extra work is for work done, so completed.
+  SessionProgress get progress => undated
+      ? SessionProgress.notScheduled
+      : switch (state) {
+          ClientJobState.upcoming => SessionProgress.scheduled,
+          ClientJobState.inProgress => SessionProgress.inProgress,
+          ClientJobState.completed => SessionProgress.completed,
+        };
 }
 
 /// Everything on [client]'s Jobs list. Upcoming soonest first, then the
@@ -208,7 +245,9 @@ List<ClientJobEntry> clientJobs({
   final entries = <ClientJobEntry>[];
 
   ScheduledJob? takeBooking(DateTime day) {
-    final b = unmatched.where((s) => isSameDay(s.start, day)).firstOrNull;
+    final b = unmatched
+        .where((s) => !s.undated && isSameDay(s.start, day))
+        .firstOrNull;
     if (b != null) unmatched.remove(b);
     return b;
   }
@@ -293,24 +332,40 @@ List<ClientJobEntry> clientJobs({
     );
   }
 
-  // Bookings with nothing recorded: upcoming from today on, else past.
+  // Bookings with nothing recorded: upcoming from today on (or with no
+  // date yet), else past.
   final today = DateTime(now.year, now.month, now.day);
   for (final b in unmatched) {
     entries.add(
       ClientJobEntry(
-        state: b.start.isBefore(today)
+        state: b.start.isBefore(today) && !b.undated
             ? ClientJobState.completed
             : ClientJobState.upcoming,
         start: b.start,
         scheduled: b,
+        places: [
+          for (final l in client.stopsOf(b))
+            if (l != null) l.label,
+        ],
       ),
     );
   }
 
-  // Corrections made on the details page.
+  // Bills for extra work.
+  for (final c in client.charges) {
+    entries.add(
+      ClientJobEntry(
+        state: ClientJobState.completed,
+        start: c.date,
+        charge: c,
+        timeTracked: false,
+      ),
+    );
+  }
+
+  // Corrections and choices made on the details page (or when booked).
   for (var i = 0; i < entries.length; i++) {
     final e = entries[i];
-    if (e.state == ClientJobState.upcoming) continue;
     for (final k in e.billingKeys) {
       final fix = client.sessionEdits[k];
       if (fix != null) {
@@ -324,6 +379,8 @@ List<ClientJobEntry> clientJobs({
   entries.sort((a, b) {
     final byState = order(a).compareTo(order(b));
     if (byState != 0) return byState;
+    // Sessions with no date yet first, to be given one.
+    if (a.undated != b.undated) return a.undated ? -1 : 1;
     return a.state == ClientJobState.upcoming
         ? a.start.compareTo(b.start)
         : b.start.compareTo(a.start);
@@ -340,24 +397,117 @@ SessionBilling billingFor(SavedAddress client, ClientJobEntry e) {
   return SessionBilling.unbilled;
 }
 
-/// What [e] bills: the booked time at [client]'s rate, or (not booked
-/// with an end time) the time spent with them. Null if neither is known.
-double? sessionAmount(SavedAddress client, ClientJobEntry e) {
-  // Once paid, what was actually received.
+/// The time [e] bills and when it falls: as corrected on the details
+/// page, else as booked, else the time spent with the client. Null if
+/// none is known.
+({Duration time, DateTime start})? billedTime(ClientJobEntry e) {
+  if (e.timeEdited && e.time != null) return (time: e.time!, start: e.start);
+  final booked = e.scheduled?.duration;
+  if (booked != null && !booked.isNegative) {
+    return (time: booked, start: e.scheduled!.start);
+  }
+  final t = e.withClient;
+  return t == null ? null : (time: t, start: e.start);
+}
+
+/// How [e] is priced for [client] under [biz]: the billed time at their
+/// rate, plus the night and weekend surcharge and the travel fee where
+/// they apply (unless taken off the session). Null for a bill for extra
+/// work, or if the time isn't known.
+SessionPrice? priceOf(
+  SavedAddress client,
+  ClientJobEntry e,
+  BusinessSettings biz,
+) {
+  if (e.isCharge) return null;
+  final t = billedTime(e);
+  if (t == null) return null;
+  // Charged on the farthest of the addresses it was booked for.
+  final extra = client.farthestOf(e.scheduled)?.travel.extraMiles ?? 0;
+  return SessionPrice(
+    time: t.time,
+    hourlyRate: client.hourlyRate,
+    // With no date yet, it's not known whether it'll be on a weekend.
+    nightMinutes: biz.surchargeOn && !e.undated
+        ? surchargeMinutes(
+            t.start,
+            t.start.add(t.time),
+            nightFrom: biz.nightFrom,
+          )
+        : 0,
+    surchargePerHour: biz.surchargePerHour,
+    surchargeOn: e.edit?.surcharge ?? true,
+    extraMiles: biz.travelOn && !client.noTravelFee ? extra : 0,
+    travelOn: e.edit?.travelFee ?? true,
+  );
+}
+
+/// What [e] bills: once paid, what was received; a bill for extra work,
+/// its amount; otherwise its price (see [priceOf]). Null if unknown.
+double? sessionAmount(
+  SavedAddress client,
+  ClientJobEntry e,
+  BusinessSettings biz,
+) {
   final paid = billingFor(client, e);
   if (paid.status == BillingStatus.paid && paid.amount != null) {
     return paid.amount;
   }
-  // Corrected on the details page: the corrected time.
-  if (e.timeEdited && e.time != null) {
-    return (e.time!.inMinutes / 60 * client.hourlyRate * 100).round() / 100;
-  }
-  final booked = e.scheduled?.billFor(client.hourlyRate);
-  if (booked != null) return booked;
-  final t = e.withClient;
-  if (t == null) return null;
-  return (t.inMinutes / 60 * client.hourlyRate * 100).round() / 100;
+  if (e.charge != null) return e.charge!.amount;
+  return priceOf(client, e, biz)?.total;
 }
+
+/// Who pays for [e]: as picked for it, else the client's default payer.
+ClientContact payerOf(SavedAddress client, ClientJobEntry e) =>
+    client.payer(e.edit?.payerId);
+
+/// How far over its booked time a finished session ran, rounded to 5
+/// minutes, when that's 10 minutes or more and not yet billed or given.
+/// Null otherwise (and when the billed time was corrected by hand).
+Duration? overtimeOf(SavedAddress client, ClientJobEntry e) {
+  if (e.state != ClientJobState.completed || e.isCharge) return null;
+  final booked = e.scheduled?.duration;
+  final spent = e.withClient;
+  if (booked == null || spent == null || e.job == null) return null;
+  if (e.edit?.time != null || (e.edit?.overtimeGiven ?? false)) return null;
+  if (client.charges.any((c) => e.billingKeys.contains(c.sessionKey))) {
+    return null;
+  }
+  final over = spent - booked;
+  if (over.inMinutes < 10) return null;
+  return Duration(minutes: (over.inMinutes / 5).round() * 5);
+}
+
+/// A bill for [over] extra time on [e]: the time at [client]'s rate,
+/// plus the surcharge for any of it at night or on a weekend.
+ClientCharge overtimeCharge({
+  required String id,
+  required SavedAddress client,
+  required ClientJobEntry e,
+  required Duration over,
+  required BusinessSettings biz,
+}) {
+  final from = e.scheduled?.end ?? e.start;
+  final night = biz.surchargeOn && (e.edit?.surcharge ?? true)
+      ? surchargeMinutes(from, from.add(over), nightFrom: biz.nightFrom)
+      : 0;
+  final amount = cents(
+    over.inMinutes / 60 * client.hourlyRate + night / 60 * biz.surchargePerHour,
+  );
+  final day = e.start;
+  return ClientCharge(
+    id: id,
+    date: DateTime(day.year, day.month, day.day),
+    description: 'Extra time on the ${_mdy(day)} session',
+    amount: amount,
+    minutes: over.inMinutes,
+    sessionKey: e.billingKeys.first,
+  );
+}
+
+String _mdy(DateTime d) =>
+    '${d.month.toString().padLeft(2, '0')}/${d.day.toString().padLeft(2, '0')}'
+    '/${(d.year % 100).toString().padLeft(2, '0')}';
 
 /// [client] with [e]'s billing set to [billing].
 SavedAddress withBilling(
@@ -371,6 +521,31 @@ SavedAddress withBilling(
     e.billingKeys.first: billing,
   },
 );
+
+/// What an upcoming session of [client] still needs before it goes ahead:
+/// the policy doc signed, and the session paid for ahead ([status]).
+List<String> stillNeeded(SavedAddress client, BillingStatus status) => [
+  if (client.policiesSignedOn == null && client.status != ClientStatus.active)
+    'policy doc',
+  if (status != BillingStatus.paid) 'pre-pay',
+];
+
+/// True for an upcoming session within [days] days of [now] that isn't
+/// ready (see [stillNeeded]): time to chase it up, or postpone.
+bool needsAttention(SessionRow r, DateTime now, {int days = 3}) =>
+    r.session.state == ClientJobState.upcoming &&
+    !r.session.undated &&
+    r.session.start.isBefore(now.add(Duration(days: days))) &&
+    stillNeeded(r.client, r.status).isNotEmpty;
+
+/// Upcoming sessions' order: those with no date yet first (to be given
+/// one), then soonest first.
+int upcomingOrder(SessionRow a, SessionRow b) {
+  if (a.session.undated != b.session.undated) {
+    return a.session.undated ? -1 : 1;
+  }
+  return a.session.start.compareTo(b.session.start);
+}
 
 /// One session of one client, with where it is in getting paid.
 class SessionRow {
@@ -401,6 +576,7 @@ List<SessionRow> allSessions({
   required List<JobSummary> jobs,
   required List<Trip> trips,
   required DateTime now,
+  required BusinessSettings biz,
 }) {
   final rows = [
     for (final c in clients)
@@ -409,7 +585,7 @@ List<SessionRow> allSessions({
           client: c,
           session: e,
           billing: billingFor(c, e),
-          amount: sessionAmount(c, e),
+          amount: sessionAmount(c, e, biz),
         ),
   ];
   rows.sort((a, b) {

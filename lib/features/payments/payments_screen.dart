@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../models/billing.dart';
 import '../../models/money.dart';
+import '../../services/client_jobs.dart';
 import '../../services/ledger.dart';
 import '../../state/money_provider.dart';
 import '../../state/providers.dart';
@@ -15,6 +16,8 @@ import '../clients/client_page.dart';
 import '../clients/client_status.dart';
 import '../../services/club.dart' show parseSeatKey;
 import '../club/webinar_page.dart';
+import '../sessions/add_session_dialog.dart';
+import '../sessions/extra_bill_dialog.dart';
 import 'send_bill_dialog.dart';
 import 'session_details_page.dart';
 import 'session_tables.dart';
@@ -122,17 +125,27 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
         if (e.date.year == _year) e,
     ];
     final sessions = ref.watch(allSessionsProvider);
+    bool ahead(SessionRow r) => r.session.state == ClientJobState.upcoming;
+    // Booked ahead: no date yet first, then soonest (paid ahead stays
+    // here until it's on).
+    final upcoming = [
+      for (final r in sessions)
+        if (ahead(r)) r,
+    ]..sort(upcomingOrder);
     final toBill = [
       for (final r in sessions)
-        if (r.status == BillingStatus.needToBill) r,
+        if (!ahead(r) && r.status == BillingStatus.needToBill) r,
     ];
     final billed = [
       for (final r in sessions)
-        if (r.status == BillingStatus.billed) r,
+        if (!ahead(r) && r.status == BillingStatus.billed) r,
     ];
     final paid = [
       for (final r in sessions)
-        if (r.status == BillingStatus.paid && r.paidDay.year == _year) r,
+        if (!ahead(r) &&
+            r.status == BillingStatus.paid &&
+            r.paidDay.year == _year)
+          r,
     ];
     final income = payments.fold<double>(0, (s, p) => s + p.amount);
     final outgo = spent.fold<double>(0, (s, e) => s + e.amount);
@@ -156,7 +169,11 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
         actions: const [RefreshAllButton()],
       ),
       floatingActionButton: _view == _View.sessions
-          ? null
+          ? FloatingActionButton.extended(
+              onPressed: () => showAddSessionDialog(context),
+              icon: const Icon(Icons.event_available_outlined),
+              label: const Text('Add session'),
+            )
           : FloatingActionButton.extended(
               onPressed: _add,
               icon: const Icon(Icons.add),
@@ -231,19 +248,27 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
           ),
           const StripeBanner(),
           const SizedBox(height: 12),
-          if (_view == _View.sessions)
+          if (_view == _View.sessions) ...[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: OutlinedButton.icon(
+                  onPressed: () => showExtraBillDialog(context),
+                  icon: const Icon(Icons.post_add_outlined),
+                  label: const Text('Bill for extras'),
+                ),
+              ),
+            ),
             SessionTables(
+              upcoming: upcoming,
               toBill: toBill,
               billed: billed,
               paid: paid,
               paidTitle: 'Paid in $_year',
               paidEmpty: 'No sessions paid in $_year yet.',
-              onTap: (r) => editSessionBilling(
-                context,
-                ref,
-                clientId: r.client.id,
-                session: r.session,
-              ),
+              now: now,
+              onTap: (r) => openSessionDetails(context, r),
               onSendBill: (r) => showSendBillDialog(
                 context,
                 clientId: r.client.id,
@@ -254,9 +279,8 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
                   builder: (_) => ClientPage(clientId: r.client.id),
                 ),
               ),
-              onDetails: (r) => openSessionDetails(context, r),
-            )
-          else if (_expenses)
+            ),
+          ] else if (_expenses)
             _ExpenseTable(
               expenses: spent,
               onTap: (e) => e.id.startsWith('stripefees:')
@@ -325,6 +349,8 @@ class _PaymentTable extends StatelessWidget {
           onTap: () => onTap(p),
           action: null,
           onName: null,
+          warn: false,
+          widgets: null,
         ),
     ],
   );
@@ -353,6 +379,8 @@ class _ExpenseTable extends StatelessWidget {
           onTap: () => onTap(e),
           action: null,
           onName: null,
+          warn: false,
+          widgets: null,
         ),
     ],
   );

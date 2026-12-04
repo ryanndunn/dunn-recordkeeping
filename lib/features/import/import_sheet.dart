@@ -159,6 +159,9 @@ class ClientIn {
     this.consultationOn,
     this.policiesSignedOn,
     this.signs = true,
+    this.pays = true,
+    this.payment,
+    this.taxReceipt = false,
     this.notes = '',
   });
   final int row;
@@ -176,6 +179,12 @@ class ClientIn {
   final DateTime? consultationOn;
   final DateTime? policiesSignedOn;
   final bool signs;
+
+  /// Whether the client pays, how they like to, and whether they need tax
+  /// receipts.
+  final bool pays;
+  final PreferredPayment? payment;
+  final bool taxReceipt;
   final String notes;
 }
 
@@ -203,6 +212,9 @@ class ContactIn {
     this.email = '',
     this.phone = '',
     this.signs = false,
+    this.pays = false,
+    this.payment,
+    this.taxReceipt = false,
   });
   final int row;
   final String client;
@@ -211,6 +223,9 @@ class ContactIn {
   final String email;
   final String phone;
   final bool signs;
+  final bool pays;
+  final PreferredPayment? payment;
+  final bool taxReceipt;
 }
 
 class SessionIn {
@@ -447,6 +462,9 @@ ImportSheet parseImport(Map<String, List<SheetLine>> tabs) {
         consultationOn: r.date('consultation date'),
         policiesSignedOn: r.date('policies signed date'),
         signs: r.yesNo('client signs policies') ?? true,
+        pays: r.yesNo('pays') ?? true,
+        payment: r.preferred('preferred payment'),
+        taxReceipt: r.yesNo('needs tax receipts') ?? false,
         notes: r.text('notes'),
       ),
     );
@@ -494,6 +512,9 @@ ImportSheet parseImport(Map<String, List<SheetLine>> tabs) {
         email: r.text('email'),
         phone: r.text('phone'),
         signs: r.yesNo('signs policies') ?? false,
+        pays: r.yesNo('pays') ?? false,
+        payment: r.preferred('preferred payment'),
+        taxReceipt: r.yesNo('needs tax receipts') ?? false,
       ),
     ),
   );
@@ -695,6 +716,13 @@ class _Row {
     }
     throw _Bad('${_label(heading)} "$v" isn\'t one of the choices.');
   }
+
+  PreferredPayment? preferred(String heading) => pick(heading, {
+    for (final p in PreferredPayment.values) p.label: p,
+    'Card': PreferredPayment.creditCard,
+    'Stripe': PreferredPayment.creditCard,
+    'Cheque': PreferredPayment.check,
+  });
 
   PaymentMethod? method(String heading) => pick(heading, {
     for (final m in PaymentMethod.values) m.label: m,

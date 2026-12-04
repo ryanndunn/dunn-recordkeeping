@@ -2045,10 +2045,12 @@ void main() {
           ClientContact(
             id: 'a',
             name: 'Ann Jones',
-            label: 'Pays',
+            label: 'Daughter',
             email: 'ann@example.com',
+            pays: true,
           ),
         ],
+        primaryPays: false,
       );
       expect(billRecipient(bob).id, 'a');
       expect(
@@ -2056,7 +2058,7 @@ void main() {
         SavedAddress.primaryContactId,
       );
       final session = ClientJobEntry(
-        state: ClientJobState.upcoming,
+        state: ClientJobState.completed,
         start: DateTime(2026, 12, 1, 9),
         scheduled: ScheduledJob(id: 'x', start: DateTime(2026, 12, 1, 9)),
       );
@@ -2088,9 +2090,10 @@ void main() {
           hourlyRate: 90,
           scheduled: [
             ScheduledJob(
+              // A Friday morning: no night or weekend surcharge.
               id: 's1',
-              start: DateTime(2026, 11, 14, 9),
-              end: DateTime(2026, 11, 14, 11),
+              start: DateTime(2026, 11, 13, 9),
+              end: DateTime(2026, 11, 13, 11),
             ),
           ],
         ),
@@ -2123,7 +2126,25 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Billing'));
       await tester.pumpAndSettle();
-      expect(find.text('Need to bill'), findsOneWidget);
+      // The section, and the row's billing status.
+      expect(find.text('Need to bill'), findsNWidgets(2));
+      expect(find.text('Completed'), findsOneWidget);
+      // On a phone (a narrow window: cards, not a table), every column
+      // shows under its heading.
+      expect(find.byType(Table), findsNothing);
+      for (final h in [
+        'Date',
+        'Status',
+        'Billing status',
+        'Address',
+        'Rate',
+        'Pays by',
+        'Tax receipt',
+      ]) {
+        expect(find.text(h), findsOneWidget, reason: h);
+      }
+      await tester.ensureVisible(find.text('Send bill'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Send bill'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Send bill · Carol Lee'), findsOneWidget);
@@ -2133,13 +2154,333 @@ void main() {
       expect(
         copied,
         'Hi Carol, here\'s the bill for your organizing session on '
-        '11/14/26 (\$180). Thank you!',
+        '11/13/26 (\$180). Thank you!',
       );
       expect(
         store.loadAddresses().single.billing['s1']!.status,
         BillingStatus.billed,
       );
       expect(find.text('Resend'), findsOneWidget);
+    });
+  });
+
+  group('Booking ahead', () {
+    testWidgets('Billing adds sessions and bills for extras; rows open '
+        'details and are shaded', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final store = MemoryLocalStore();
+      await store.saveAddresses([
+        SavedAddress(
+          id: 'c1',
+          name: 'Carol Lee',
+          address: '5 Pine Rd, Parkville, MD',
+          hourlyRate: 80,
+          primaryPayment: PreferredPayment.check,
+          contacts: const [
+            ClientContact(
+              id: 'p',
+              name: 'Dan Lee',
+              email: 'dan@example.com',
+              pays: true,
+              payment: PreferredPayment.zelle,
+              taxReceipt: true,
+            ),
+          ],
+          scheduled: [
+            ScheduledJob(
+              id: 's1',
+              start: DateTime(2026, 11, 13, 9),
+              end: DateTime(2026, 11, 13, 11),
+            ),
+          ],
+        ),
+      ]);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localStoreProvider.overrideWithValue(store),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            googleAccountServiceProvider.overrideWithValue(null),
+            placesServiceProvider.overrideWithValue(null),
+            distanceServiceProvider.overrideWithValue(
+              const DemoDistanceService(),
+            ),
+            clockProvider.overrideWithValue(() => DateTime(2026, 11, 19, 9)),
+          ],
+          child: const MileageApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Billing'));
+      await tester.pumpAndSettle();
+
+      // A bill for extra work, by time at Carol's rate.
+      await tester.tap(find.text('Bill for extras'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('extraBillClient')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Carol Lee').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'What it was for'),
+        'Researched storage units',
+      );
+      await tester.enterText(find.byKey(const Key('extraBillValue')), '1:30');
+      await tester.pumpAndSettle();
+      expect(find.text('1 h 30 m at \$80/hour = \$120.00'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Add bill'));
+      await tester.pumpAndSettle();
+      final carol = store.loadAddresses().single;
+      expect(carol.charges.single.amount, 120);
+      expect(carol.charges.single.minutes, 90);
+      expect(find.text('Extra work'), findsOneWidget);
+      expect(find.byTooltip('Researched storage units'), findsOneWidget);
+      expect(find.text('2 · \$280.00'), findsOneWidget, reason: 'to bill');
+
+      // Every other row is shaded.
+      final shaded = [
+        for (final t in tester.widgetList<Table>(find.byType(Table)))
+          for (final (i, row) in t.children.indexed)
+            if (i > 0) (row.decoration as BoxDecoration?)?.color,
+      ];
+      expect(shaded.first, isNull);
+      expect(shaded[1], isNotNull);
+
+      // A row opens its details.
+      await tester.tap(find.text('Extra work'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bill for extras'), findsOneWidget);
+      expect(find.text('Delete bill'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Add a session ahead, paid for by Dan.
+      await tester.tap(
+        find.widgetWithText(FloatingActionButton, 'Add session'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('addSessionClient')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Carol Lee').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Carol Lee · Check'), findsOneWidget, reason: 'payer');
+      await tester.tap(find.byKey(const Key('addSessionPayer')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dan Lee · Zelle · tax receipt').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Add session'));
+      await tester.pumpAndSettle();
+      expect(find.text('Upcoming'), findsOneWidget);
+      // How Dan pays, and that he needs tax receipts; Carol pays by
+      // check and doesn't.
+      expect(find.text('Zelle'), findsOneWidget);
+      expect(find.text('Yes'), findsOneWidget);
+      expect(find.text('Check'), findsWidgets);
+      expect(find.text('No'), findsWidgets);
+      expect(find.text('Send pre-pay link'), findsOneWidget);
+      final booked = store.loadAddresses().single;
+      expect(booked.scheduled, hasLength(2));
+      final ahead = booked.scheduled.last;
+      expect(ahead.start, DateTime(2026, 11, 20, 9), reason: 'tomorrow, 9 AM');
+      expect(booked.sessionEdits[ahead.id]?.payerId, 'p');
+    });
+
+    testWidgets('a session with no date yet is Not scheduled until a day '
+        'is picked, and can be postponed; the bottom bar opens main pages', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final store = MemoryLocalStore();
+      await store.saveAddresses([
+        const SavedAddress(
+          id: 'c1',
+          name: 'Carol Lee',
+          address: '5 Pine Rd, Parkville, MD',
+          addressLabel: 'Home',
+        ),
+      ]);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localStoreProvider.overrideWithValue(store),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            googleAccountServiceProvider.overrideWithValue(null),
+            placesServiceProvider.overrideWithValue(null),
+            distanceServiceProvider.overrideWithValue(
+              const DemoDistanceService(),
+            ),
+            clockProvider.overrideWithValue(() => DateTime(2026, 11, 19, 9)),
+          ],
+          child: const MileageApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final nav = find.byType(NavigationBar);
+      Future<void> tab(String name) async {
+        await tester.tap(find.descendant(of: nav, matching: find.text(name)));
+        await tester.pumpAndSettle();
+      }
+
+      await tab('Billing');
+      await tester.tap(
+        find.widgetWithText(FloatingActionButton, 'Add session'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('addSessionClient')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Carol Lee').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('addSessionUndated')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Add session'));
+      await tester.pumpAndSettle();
+      expect(store.loadAddresses().single.scheduled.single.undated, isTrue);
+      expect(find.text('No date yet'), findsOneWidget);
+      expect(find.text('Not scheduled'), findsOneWidget);
+      // Carol hasn't said how she pays, or asked for tax receipts.
+      expect(find.text('No preference'), findsOneWidget);
+      expect(find.text('No'), findsOneWidget);
+      // Its address by name; tapping it shows the full address.
+      await tester.tap(find.text('Home'));
+      await tester.pumpAndSettle();
+      expect(find.text('5 Pine Rd, Parkville, MD'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Navigate'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      // Pick a day: it's Scheduled.
+      await tester.tap(find.text('Not scheduled'));
+      await tester.pumpAndSettle();
+      expect(find.text('Session details'), findsOneWidget);
+      await tester.tap(find.text('Pick a day'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      var booking = store.loadAddresses().single.scheduled.single;
+      expect(booking.undated, isFalse);
+      expect(booking.start, DateTime(2026, 11, 20, 9), reason: 'tomorrow');
+      expect(find.text('Scheduled'), findsOneWidget);
+
+      // Postpone: Not scheduled again, keeping its times.
+      await tester.tap(find.text('Postpone'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Postpone').last);
+      await tester.pumpAndSettle();
+      booking = store.loadAddresses().single.scheduled.single;
+      expect(booking.undated, isTrue);
+      expect(find.text('Not scheduled'), findsOneWidget);
+
+      // The bottom bar opens Billing's main page, not these details.
+      await tab('Clients');
+      await tab('Billing');
+      expect(find.text('Session details'), findsNothing);
+      expect(find.text('Upcoming'), findsOneWidget);
+      // Tapping the open tab does the same.
+      await tester.tap(find.text('Not scheduled'));
+      await tester.pumpAndSettle();
+      expect(find.text('Session details'), findsOneWidget);
+      await tab('Billing');
+      expect(find.text('Session details'), findsNothing);
+    });
+
+    testWidgets('a session can go to several of the client\'s addresses, '
+        'picked when booking (the main one by default) or changed later', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final store = MemoryLocalStore();
+      await store.saveAddresses([
+        const SavedAddress(
+          id: 'c1',
+          name: 'Carol Lee',
+          address: '5 Pine Rd, Parkville, MD',
+          addressLabel: 'Home',
+          locations: [
+            ClientLocation(
+              id: 'su',
+              label: 'Storage unit',
+              address: '9 Store Way, Towson, MD',
+            ),
+          ],
+        ),
+      ]);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localStoreProvider.overrideWithValue(store),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            googleAccountServiceProvider.overrideWithValue(null),
+            placesServiceProvider.overrideWithValue(null),
+            distanceServiceProvider.overrideWithValue(
+              const DemoDistanceService(),
+            ),
+            clockProvider.overrideWithValue(() => DateTime(2026, 11, 19, 9)),
+          ],
+          child: const MileageApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Billing'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(FloatingActionButton, 'Add session'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('addSessionClient')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Carol Lee').last);
+      await tester.pumpAndSettle();
+      // The main address checked to start with, and it can't be the only
+      // one unchecked.
+      CheckboxListTile box(String key) =>
+          tester.widget<CheckboxListTile>(find.byKey(Key(key)));
+      expect(box('stop:main').value, isTrue);
+      expect(box('stop:main').onChanged, isNull);
+      expect(box('stop:su').value, isFalse);
+      // Home, then the storage unit.
+      await tester.tap(find.byKey(const Key('stop:su')));
+      await tester.pumpAndSettle();
+      expect(box('stop:main').onChanged, isNotNull);
+      await tester.tap(find.widgetWithText(FilledButton, 'Add session'));
+      await tester.pumpAndSettle();
+      var booking = store.loadAddresses().single.scheduled.single;
+      expect(booking.stops, ['', 'su']);
+      // Listed by both.
+      expect(find.text('Home, Storage unit'), findsOneWidget);
+
+      // Just the storage unit, changed on its details page.
+      await tester.tap(find.text('Scheduled'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Home · 5 Pine Rd, Parkville, MD\n'
+          'Storage unit · 9 Store Way, Towson, MD',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Change addresses'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('stop:main')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      booking = store.loadAddresses().single.scheduled.single;
+      expect(booking.stops, ['su']);
+      expect(
+        find.text('Storage unit · 9 Store Way, Towson, MD'),
+        findsOneWidget,
+      );
     });
   });
 }

@@ -10,6 +10,7 @@ import '../../services/club.dart';
 import '../../state/club_provider.dart';
 import '../../state/providers.dart';
 import '../../widgets/page_body.dart';
+import '../../widgets/ledger_table.dart' show striped;
 import '../../widgets/refresh_all_button.dart';
 import '../clients/client_page.dart' show openClientLink;
 import '../clients/client_status.dart';
@@ -112,13 +113,17 @@ class WebinarPage extends ConsumerWidget {
                 style: theme.textTheme.titleMedium,
               ),
               if (help != null) Text(help, style: theme.textTheme.bodySmall),
-              for (final m in members)
-                _SeatTile(
-                  member: m,
-                  seat: s.seats[m.id],
-                  firstMeeting: s.firstTimers.contains(m.id),
-                  upcoming: upcoming,
-                  onTap: () => mark(m),
+              for (final (i, m) in members.indexed)
+                striped(
+                  context,
+                  i,
+                  _SeatTile(
+                    member: m,
+                    seat: s.seats[m.id],
+                    firstMeeting: s.firstTimers.contains(m.id),
+                    upcoming: upcoming,
+                    onTap: () => mark(m),
+                  ),
                 ),
             ],
           ),

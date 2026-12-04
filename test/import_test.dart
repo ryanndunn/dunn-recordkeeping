@@ -167,7 +167,12 @@ void main() {
       expect(pat.rate, 80);
       expect(pat.phone, '4105550101', reason: 'a phone typed as a number');
       expect(pat.policiesSignedOn, DateTime(2026, 1, 8));
+      expect(pat.pays, isTrue, reason: 'blank = pays');
+      expect(pat.payment, PreferredPayment.venmo);
+      expect(pat.taxReceipt, isTrue);
       final school = sheet.clients[1];
+      expect(school.pays, isFalse);
+      expect(school.payment, isNull);
       expect(school.status, ClientStatus.active, reason: 'blank = Active');
       expect(school.rate, 75);
       expect(school.large, isTrue);
@@ -222,6 +227,13 @@ void main() {
       expect(school.primarySigns, isFalse);
       expect(school.contacts.single.name, 'Principal Lee');
       expect(school.contacts.single.signsPolicies, isTrue);
+      expect(school.primaryPays, isFalse);
+      expect(school.contacts.single.pays, isTrue);
+      expect(school.contacts.single.payment, PreferredPayment.check);
+      expect(school.contacts.single.taxReceipt, isTrue);
+      expect(school.defaultPayer.name, 'Principal Lee');
+      expect(pat.primaryPayment, PreferredPayment.venmo);
+      expect(pat.primaryTaxReceipt, isTrue);
       final billed = school.scheduled.single;
       expect(
         billed.end,

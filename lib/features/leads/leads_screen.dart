@@ -5,7 +5,10 @@ import 'package:uuid/uuid.dart';
 
 import '../../models/lead.dart';
 import '../../models/place.dart';
+import '../../models/saved_address.dart';
 import '../../services/jobs.dart' show formatClock;
+import '../../services/club.dart' show longDay;
+import '../../state/calendar_provider.dart';
 import '../../state/leads_provider.dart';
 import '../../state/money_provider.dart';
 import '../../state/providers.dart';
@@ -69,8 +72,16 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
       phone: input.phone,
       contactName: input.contactName,
     );
+    // Already booked a consultation through the appointment schedule.
+    final booked = ref.read(
+      bookedConsultationsProvider,
+    )[lead.email.trim().toLowerCase()];
     await clients.replace(
-      added.copyWith(notes: lead.notesForClient(formatShortDate)),
+      added.copyWith(
+        notes: lead.notesForClient(formatShortDate),
+        status: booked == null ? null : ClientStatus.consultationScheduled,
+        consultationAt: booked,
+      ),
     );
     await ref
         .read(leadStatesProvider.notifier)
@@ -92,6 +103,7 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
     final states = ref.watch(leadStatesProvider);
     final signedIn = ref.watch(syncProvider.select((s) => s.signedIn));
     final clientIds = {for (final c in ref.watch(addressesProvider)) c.id};
+    final booked = ref.watch(bookedConsultationsProvider);
     LeadState stateOf(Lead l) => states[l.id]?.state ?? LeadState.open;
     int count(LeadStatus s) =>
         leads.where((l) => stateOf(l).status == s).length;
@@ -146,6 +158,7 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
           for (final l in shown) ...[
             _LeadCard(
               lead: l,
+              consultation: booked[l.email.trim().toLowerCase()],
               state: stateOf(l),
               clientExists: clientIds.contains(stateOf(l).clientId),
               onMakeClient: () => _makeClient(l),
@@ -258,6 +271,7 @@ class _Setup extends StatelessWidget {
 class _LeadCard extends StatelessWidget {
   const _LeadCard({
     required this.lead,
+    required this.consultation,
     required this.state,
     required this.clientExists,
     required this.onMakeClient,
@@ -267,6 +281,9 @@ class _LeadCard extends StatelessWidget {
   });
 
   final Lead lead;
+
+  /// When they're booked for a consultation, if seen on the calendar.
+  final DateTime? consultation;
   final LeadState state;
   final bool clientExists;
   final VoidCallback onMakeClient;
@@ -342,6 +359,21 @@ class _LeadCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 4),
+            if (consultation != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Chip(
+                  avatar: Icon(
+                    Icons.event_available_outlined,
+                    size: 18,
+                    color: theme.colorScheme.primary,
+                  ),
+                  label: Text(
+                    'Consultation booked ${longDay(consultation!)}, '
+                    '${formatClock(consultation!)}',
+                  ),
+                ),
+              ),
             if (lead.phone.isNotEmpty)
               detail(
                 Icons.phone_outlined,

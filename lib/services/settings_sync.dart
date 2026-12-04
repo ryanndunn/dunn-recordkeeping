@@ -44,6 +44,9 @@ SyncDoc docFromLocal(AppSettings s, String? apiKey) {
     SyncedField.spreadsheetId: s.spreadsheetId,
     SyncedField.apiKey: apiKey,
     SyncedField.bookingUrl: s.bookingUrl,
+    // Only once changed, so the defaults never overwrite the other device.
+    if (s.changedAt.containsKey(SyncedField.business))
+      SyncedField.business: s.business.toJson(),
   };
   final doc = <String, SyncField>{};
   for (final field in SyncedField.all) {
@@ -88,13 +91,9 @@ bool docsEqual(SyncDoc a, SyncDoc b) =>
     final v = e.value.value;
     switch (e.key) {
       case SyncedField.home:
-        s = AppSettings(
-          home: v == null ? null : Place.fromJson(v as Map<String, dynamic>),
-          navApp: s.navApp,
-          ratePerMile: s.ratePerMile,
-          spreadsheetId: s.spreadsheetId,
-          bookingUrl: s.bookingUrl,
-        );
+        s = v == null
+            ? s.copyWith(clearHome: true)
+            : s.copyWith(home: Place.fromJson(v as Map<String, dynamic>));
       case SyncedField.navApp:
         s = s.copyWith(
           navApp: NavApp.values.firstWhere(
@@ -107,13 +106,12 @@ bool docsEqual(SyncDoc a, SyncDoc b) =>
             ? s.copyWith(clearRatePerMile: true)
             : s.copyWith(ratePerMile: (v as num).toDouble());
       case SyncedField.spreadsheetId:
-        s = AppSettings(
-          home: s.home,
-          navApp: s.navApp,
-          ratePerMile: s.ratePerMile,
-          spreadsheetId: v as String?,
-          bookingUrl: s.bookingUrl,
-        );
+        s = v == null
+            ? s.copyWith(clearSpreadsheetId: true)
+            : s.copyWith(spreadsheetId: v as String);
+      case SyncedField.business:
+        if (v is! Map<String, dynamic>) continue;
+        s = s.copyWith(business: BusinessSettings.fromJson(v));
       case SyncedField.bookingUrl:
         s = v == null
             ? s.copyWith(clearBookingUrl: true)

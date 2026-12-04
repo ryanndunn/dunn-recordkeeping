@@ -1,0 +1,391 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../models/saved_address.dart';
+import '../../services/client_jobs.dart';
+import '../../services/jobs.dart' show formatClock, formatHours;
+import '../../state/bookings.dart';
+import '../../state/providers.dart';
+import '../../widgets/ledger_table.dart' show money;
+import '../clients/client_status.dart';
+import 'session_badges.dart' show StopsPicker, placeOfStop;
+
+const _uuid = Uuid();
+const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/// Books a session: the client ([clientId], or picked here), day, start
+/// and end, who pays, and notes. Shows where it is, the rate, how the
+/// payer likes to pay, and the price with any night, weekend or travel
+/// fees. The drive is recorded by the phone, so isn't asked for. Returns
+/// the new booking's ID, or null if nothing was booked.
+Future<String?> showAddSessionDialog(
+  BuildContext context, {
+  String? clientId,
+  DateTime? start,
+}) => showDialog<String>(
+  context: context,
+  builder: (_) => AddSessionDialog(clientId: clientId, initialStart: start),
+);
+
+class AddSessionDialog extends ConsumerStatefulWidget {
+  const AddSessionDialog({super.key, this.clientId, this.initialStart});
+
+  final String? clientId;
+  final DateTime? initialStart;
+
+  @override
+  ConsumerState<AddSessionDialog> createState() => _AddSessionState();
+}
+
+class _AddSessionState extends ConsumerState<AddSessionDialog> {
+  /// Length of a new booking until an end time is picked.
+  static const _defaultLength = Duration(hours: 3);
+
+  late String? _clientId = widget.clientId;
+  late DateTime _day = () {
+    final s = widget.initialStart;
+    if (s != null) return DateTime(s.year, s.month, s.day);
+    final tomorrow = ref.read(clockProvider)().add(const Duration(days: 1));
+    return DateTime(tomorrow.year, tomorrow.month, tomorrow.day);
+  }();
+  late TimeOfDay _start = widget.initialStart != null
+      ? TimeOfDay.fromDateTime(widget.initialStart!)
+      : const TimeOfDay(hour: 9, minute: 0);
+  late TimeOfDay _end = TimeOfDay.fromDateTime(_at(_start).add(_defaultLength));
+  String? _payerId;
+
+  /// The client's addresses it goes to (empty: just the main one).
+  List<String> _stops = const [];
+  bool _surcharge = true;
+  bool _travelFee = true;
+
+  /// Planned, but the day isn't picked yet.
+  bool _undated = false;
+  bool _saving = false;
+  final _notes = TextEditingController();
+
+  @override
+  void dispose() {
+    _notes.dispose();
+    super.dispose();
+  }
+
+  DateTime _at(TimeOfDay t) =>
+      DateTime(_day.year, _day.month, _day.day, t.hour, t.minute);
+
+  bool get _valid => _at(_end).isAfter(_at(_start));
+
+  SavedAddress? get _client => _clientId == null
+      ? null
+      : ref
+            .watch(addressesProvider)
+            .where((c) => c.id == _clientId)
+            .firstOrNull;
+
+  Future<void> _pickDay() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _day,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(_day.year + 5),
+    );
+    if (picked != null) setState(() => _day = picked);
+  }
+
+  Future<void> _pickStart() async {
+    final picked = await showTimePicker(context: context, initialTime: _start);
+    if (picked == null) return;
+    setState(() {
+      // Moving the start keeps the length.
+      final length = _valid
+          ? _at(_end).difference(_at(_start))
+          : _defaultLength;
+      _start = picked;
+      _end = TimeOfDay.fromDateTime(_at(picked).add(length));
+    });
+  }
+
+  Future<void> _pickEnd() async {
+    final picked = await showTimePicker(context: context, initialTime: _end);
+    if (picked != null) setState(() => _end = picked);
+  }
+
+  /// " to Storage unit": which address the travel fee is charged on,
+  /// when the session goes to more than one.
+  String _farthest(SavedAddress client) {
+    if (_stops.length < 2) return '';
+    final f = client.farthestOf(
+      ScheduledJob(id: '', start: _at(_start), stops: _stops),
+    );
+    return f == null ? '' : ' to ${placeOfStop(client, f.stop).label}';
+  }
+
+  Future<void> _save(SavedAddress client) async {
+    setState(() => _saving = true);
+    final job = ScheduledJob(
+      id: _uuid.v4(),
+      start: _at(_start),
+      end: _at(_end),
+      notes: _notes.text.trim(),
+      undated: _undated,
+      stops: _stops,
+    );
+    final payer = _payerId ?? client.defaultPayer.id;
+    await saveBooking(
+      ref,
+      clientId: client.id,
+      job: job,
+      choices: true,
+      payerId: payer == client.defaultPayer.id ? null : payer,
+      surcharge: _surcharge ? null : false,
+      travelFee: _travelFee ? null : false,
+    );
+    if (mounted) Navigator.of(context).pop(job.id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final client = _client;
+    final clients = [
+      for (final c in ref.watch(addressesProvider))
+        if (c.status != ClientStatus.archived) c,
+    ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final biz = ref.watch(settingsProvider.select((s) => s.business));
+    final payer = client?.payer(_payerId);
+    final price = client == null || !_valid
+        ? null
+        : priceOf(
+            client,
+            ClientJobEntry(
+              state: ClientJobState.upcoming,
+              start: _at(_start),
+              scheduled: ScheduledJob(
+                id: '',
+                start: _at(_start),
+                end: _at(_end),
+                undated: _undated,
+                stops: _stops,
+              ),
+              edit: SessionEdit(
+                surcharge: _surcharge ? null : false,
+                travelFee: _travelFee ? null : false,
+              ),
+            ),
+            biz,
+          );
+
+    return AlertDialog(
+      title: Text(
+        widget.clientId != null && client != null
+            ? 'Add session · ${client.name}'
+            : 'Add session',
+      ),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.clientId == null) ...[
+                DropdownMenu<String>(
+                  key: const Key('addSessionClient'),
+                  initialSelection: _clientId,
+                  expandedInsets: EdgeInsets.zero,
+                  enableFilter: true,
+                  requestFocusOnTap: true,
+                  label: const Text('Client'),
+                  leadingIcon: const Icon(Icons.person_outline),
+                  menuHeight: 320,
+                  dropdownMenuEntries: [
+                    for (final c in clients)
+                      DropdownMenuEntry(value: c.id, label: c.name),
+                  ],
+                  onSelected: (id) => setState(() {
+                    _clientId = id;
+                    _payerId = null;
+                    _stops = const [];
+                  }),
+                ),
+                const SizedBox(height: 8),
+              ],
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                enabled: !_undated,
+                leading: const Icon(Icons.calendar_today_outlined),
+                title: Text(
+                  _undated
+                      ? 'No date yet'
+                      : '${_days[_day.weekday - 1]} ${formatShortDate(_day)}',
+                ),
+                subtitle: const Text('Day'),
+                onTap: _pickDay,
+              ),
+              CheckboxListTile(
+                key: const Key('addSessionUndated'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _undated,
+                onChanged: (v) => setState(() => _undated = v ?? false),
+                title: const Text('No date yet'),
+                subtitle: const Text(
+                  'Listed as Not scheduled, off the calendar, until you '
+                  'pick a day.',
+                ),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.schedule),
+                      title: Text(formatClock(_at(_start))),
+                      subtitle: const Text('Start time'),
+                      onTap: _pickStart,
+                    ),
+                  ),
+                  Expanded(
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.schedule_outlined),
+                      title: Text(formatClock(_at(_end))),
+                      subtitle: const Text('End time'),
+                      onTap: _pickEnd,
+                    ),
+                  ),
+                ],
+              ),
+              if (!_valid)
+                Text(
+                  'The end time must be after the start time.',
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              if (client != null) ...[
+                if (client.locations.isEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(client.address, style: muted),
+                ] else ...[
+                  const SizedBox(height: 8),
+                  Text('Addresses', style: theme.textTheme.labelLarge),
+                  StopsPicker(
+                    client: client,
+                    stops: _stops,
+                    onChanged: (s) => setState(() => _stops = s),
+                  ),
+                ],
+                Text(
+                  '${formatDollars(client.hourlyRate)}/hour'
+                  '${client.travel == null ? '' : ' · ${client.travel!.minutes} min from '
+                            '${biz.travelFrom.split(',').first}'}',
+                  style: muted,
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  key: const Key('addSessionPayer'),
+                  initialValue: payer!.id,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Paying',
+                    prefixIcon: Icon(Icons.payments_outlined),
+                  ),
+                  items: [
+                    for (final p in client.everyone)
+                      DropdownMenuItem(
+                        value: p.id,
+                        child: Text(
+                          [
+                            p.name,
+                            if (p.paysHow.isNotEmpty) p.paysHow,
+                          ].join(' · '),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (id) => setState(() => _payerId = id),
+                ),
+                if (payer.payment == null && !payer.taxReceipt)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'How they pay isn\'t set. Add it on the client\'s page.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+              ],
+              if (price != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  '${formatHours(price.time)} at '
+                  '${formatDollars(client!.hourlyRate)}/hour = '
+                  '${money(price.base)}',
+                ),
+                if (price.hasSurcharge)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: _surcharge,
+                    onChanged: (v) => setState(() => _surcharge = v),
+                    title: Text(
+                      'Night & weekend surcharge: '
+                      '${money(price.surchargeAmount)}',
+                    ),
+                    subtitle: Text(
+                      '${formatHours(Duration(minutes: price.nightMinutes))} '
+                      'at ${formatDollars(biz.surchargePerHour)}/hour',
+                    ),
+                  ),
+                if (price.hasTravelFee)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: _travelFee,
+                    onChanged: (v) => setState(() => _travelFee = v),
+                    title: Text('Travel fee: ${money(price.travelAmount)}'),
+                    subtitle: Text(
+                      '${price.extraMiles.toStringAsFixed(1)} extra miles '
+                      'each way${_farthest(client)}',
+                    ),
+                  ),
+                Text(
+                  'Total ${money(price.total)}',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              TextField(
+                controller: _notes,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Notes (optional)',
+                  hintText: 'e.g. Garage clean-out, bring bins',
+                ),
+                maxLines: 2,
+                minLines: 1,
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: client != null && _valid && !_saving
+              ? () => _save(client)
+              : null,
+          child: const Text('Add session'),
+        ),
+      ],
+    );
+  }
+}

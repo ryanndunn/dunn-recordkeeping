@@ -11,11 +11,13 @@ List<SavedAddress> clientStops(List<SavedAddress> clients) => [
     if (c.status != ClientStatus.archived) ...c.stops,
 ];
 
-/// Where a client is in getting started: a free in-person consultation
-/// first, then the policies document, which makes them active.
+/// Where a client is in getting started: a free consultation first
+/// (booked, then held), then the policies document, which makes them
+/// active.
 enum ClientStatus {
   newClient('New', 'New'),
   consultation('Pending consultation', 'Consultation'),
+  consultationScheduled('Consultation scheduled', 'Scheduled'),
   policyDoc('Pending policy doc', 'Policy doc'),
   active('Active', 'Active'),
   archived('Archived', 'Archived');
@@ -36,15 +38,30 @@ class ScheduledJob {
     required this.start,
     this.end,
     this.notes = '',
+    this.undated = false,
+    this.stops = const [],
   });
 
   final String id;
 
+  /// The client's addresses the session goes to, in order: [mainStop] for
+  /// their main address, else the ID of one of [SavedAddress.locations].
+  /// Empty means just the main address.
+  final List<String> stops;
+
+  /// How [stops] lists the client's main address.
+  static const mainStop = '';
+
   /// When the session is booked to start and end (local time). [end] is
-  /// null for sessions booked before end times existed.
+  /// null for sessions booked before end times existed. For an [undated]
+  /// session, only the times of day (and so its length) mean anything.
   final DateTime start;
   final DateTime? end;
   final String notes;
+
+  /// Planned, but with no date yet (added without one, or postponed): not
+  /// on the calendar, no reminders, until a date is picked.
+  final bool undated;
 
   /// The booked length, if it has an end time.
   Duration? get duration => end?.difference(start);
@@ -56,13 +73,20 @@ class ScheduledJob {
     return (d.inMinutes / 60 * hourlyRate * 100).round() / 100;
   }
 
-  ScheduledJob copyWith({DateTime? start, DateTime? end, String? notes}) =>
-      ScheduledJob(
-        id: id,
-        start: start ?? this.start,
-        end: end ?? this.end,
-        notes: notes ?? this.notes,
-      );
+  ScheduledJob copyWith({
+    DateTime? start,
+    DateTime? end,
+    String? notes,
+    bool? undated,
+    List<String>? stops,
+  }) => ScheduledJob(
+    id: id,
+    start: start ?? this.start,
+    end: end ?? this.end,
+    notes: notes ?? this.notes,
+    undated: undated ?? this.undated,
+    stops: stops ?? this.stops,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -70,6 +94,8 @@ class ScheduledJob {
     'start': _localIso(start),
     if (end != null) 'end': _localIso(end!),
     if (notes.isNotEmpty) 'notes': notes,
+    if (undated) 'undated': true,
+    if (stops.isNotEmpty) 'stops': stops,
   };
 
   factory ScheduledJob.fromJson(Map<String, dynamic> json) => ScheduledJob(
@@ -77,6 +103,12 @@ class ScheduledJob {
     start: DateTime.parse(json['start'] as String),
     end: json['end'] == null ? null : DateTime.parse(json['end'] as String),
     notes: json['notes'] as String? ?? '',
+    undated: json['undated'] as bool? ?? false,
+    stops: [
+      for (final s in json['stops'] as List? ?? const []) s as String,
+      // Briefly, a booking had one other address.
+      if (json['locationId'] case final String id) id,
+    ],
   );
 }
 
@@ -87,8 +119,9 @@ class ScheduledJob {
 const normalSiteMeters = 150.0;
 const largeSiteMeters = 300.0;
 
-/// Corrections to one session, made on its details page. Null fields
-/// keep what was recorded (or booked).
+/// Corrections and choices for one session, made on its details page (or
+/// when it's added). Null fields keep what was recorded (or booked), or
+/// the usual: the default payer, and fees charged when they apply.
 class SessionEdit {
   const SessionEdit({
     this.start,
@@ -96,6 +129,10 @@ class SessionEdit {
     this.time,
     this.miles,
     this.notes = '',
+    this.payerId,
+    this.surcharge,
+    this.travelFee,
+    this.overtimeGiven = false,
   });
 
   /// When the session with the client started and ended.
@@ -109,12 +146,47 @@ class SessionEdit {
   final double? miles;
   final String notes;
 
+  /// Who pays for it (a contact ID, [SavedAddress.primaryContactId] for
+  /// the client), if not the client's default payer.
+  final String? payerId;
+
+  /// False: no night and weekend surcharge, though it's at those times.
+  final bool? surcharge;
+
+  /// False: no travel fee, though the client is far away.
+  final bool? travelFee;
+
+  /// It ran past its booked time and the extra time was given free.
+  final bool overtimeGiven;
+
   bool get isEmpty =>
       start == null &&
       end == null &&
       time == null &&
       miles == null &&
-      notes.isEmpty;
+      notes.isEmpty &&
+      payerId == null &&
+      surcharge == null &&
+      travelFee == null &&
+      !overtimeGiven;
+
+  /// The same, with these payer and fee choices.
+  SessionEdit withChoices({
+    required String? payerId,
+    required bool? surcharge,
+    required bool? travelFee,
+    bool? overtimeGiven,
+  }) => SessionEdit(
+    start: start,
+    end: end,
+    time: time,
+    miles: miles,
+    notes: notes,
+    payerId: payerId,
+    surcharge: surcharge,
+    travelFee: travelFee,
+    overtimeGiven: overtimeGiven ?? this.overtimeGiven,
+  );
 
   Map<String, dynamic> toJson() => {
     if (start != null) 'start': start!.toIso8601String(),
@@ -122,6 +194,10 @@ class SessionEdit {
     if (time != null) 'minutes': time!.inMinutes,
     if (miles != null) 'miles': miles,
     if (notes.isNotEmpty) 'notes': notes,
+    if (payerId != null) 'payer': payerId,
+    if (surcharge != null) 'surcharge': surcharge,
+    if (travelFee != null) 'travelFee': travelFee,
+    if (overtimeGiven) 'overtimeGiven': true,
   };
 
   factory SessionEdit.fromJson(Map<String, dynamic> json) => SessionEdit(
@@ -134,6 +210,10 @@ class SessionEdit {
         : Duration(minutes: (json['minutes'] as num).toInt()),
     miles: (json['miles'] as num?)?.toDouble(),
     notes: json['notes'] as String? ?? '',
+    payerId: json['payer'] as String?,
+    surcharge: json['surcharge'] as bool?,
+    travelFee: json['travelFee'] as bool?,
+    overtimeGiven: json['overtimeGiven'] as bool? ?? false,
   );
 
   @override
@@ -143,10 +223,133 @@ class SessionEdit {
       other.end == end &&
       other.time == time &&
       other.miles == miles &&
-      other.notes == notes;
+      other.notes == notes &&
+      other.payerId == payerId &&
+      other.surcharge == surcharge &&
+      other.travelFee == travelFee &&
+      other.overtimeGiven == overtimeGiven;
 
   @override
-  int get hashCode => Object.hash(start, end, time, miles, notes);
+  int get hashCode => Object.hash(
+    start,
+    end,
+    time,
+    miles,
+    notes,
+    payerId,
+    surcharge,
+    travelFee,
+    overtimeGiven,
+  );
+}
+
+/// A bill for work outside a session (looking into something for the
+/// client, say), or for extra time when a session ran over.
+class ClientCharge {
+  const ClientCharge({
+    required this.id,
+    required this.date,
+    required this.description,
+    required this.amount,
+    this.minutes,
+    this.sessionKey,
+  });
+
+  final String id;
+
+  /// The day of the work (a calendar date).
+  final DateTime date;
+
+  /// What it was for, e.g. "Researched storage units".
+  final String description;
+
+  /// What it bills, worked out when it was added (time × rate, or a set
+  /// amount), so a later rate change doesn't alter it.
+  final double amount;
+
+  /// The time spent, if it was billed by time.
+  final int? minutes;
+
+  /// For extra time on a session: that session's key (see
+  /// `ClientJobEntry.billingKeys`).
+  final String? sessionKey;
+
+  ClientCharge copyWith({
+    DateTime? date,
+    String? description,
+    double? amount,
+    int? minutes,
+    bool clearMinutes = false,
+  }) => ClientCharge(
+    id: id,
+    date: date ?? this.date,
+    description: description ?? this.description,
+    amount: amount ?? this.amount,
+    minutes: clearMinutes ? null : (minutes ?? this.minutes),
+    sessionKey: sessionKey,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'date': _dateOnly(date),
+    'description': description,
+    'amount': amount,
+    if (minutes != null) 'minutes': minutes,
+    if (sessionKey != null) 'session': sessionKey,
+  };
+
+  factory ClientCharge.fromJson(Map<String, dynamic> json) => ClientCharge(
+    id: json['id'] as String,
+    date: _parseDate(json['date'] as String),
+    description: json['description'] as String? ?? '',
+    amount: (json['amount'] as num?)?.toDouble() ?? 0,
+    minutes: (json['minutes'] as num?)?.toInt(),
+    sessionKey: json['session'] as String?,
+  );
+}
+
+/// The drive to one of a client's addresses from where travel fees are
+/// measured (Parkville), as Google maps it.
+class TravelMeasure {
+  const TravelMeasure({
+    required this.from,
+    required this.to,
+    required this.minutes,
+    required this.miles,
+    required this.extraMiles,
+    required this.freeMinutes,
+  });
+
+  /// The addresses measured between, to tell when it needs measuring
+  /// again.
+  final String from;
+  final String to;
+  final int minutes;
+  final double miles;
+
+  /// Miles driven after the free drive time is up (0 if within it).
+  final double extraMiles;
+
+  /// The free drive time it was measured with.
+  final int freeMinutes;
+
+  Map<String, dynamic> toJson() => {
+    'from': from,
+    'to': to,
+    'minutes': minutes,
+    'miles': miles,
+    'extraMiles': extraMiles,
+    'free': freeMinutes,
+  };
+
+  factory TravelMeasure.fromJson(Map<String, dynamic> json) => TravelMeasure(
+    from: json['from'] as String? ?? '',
+    to: json['to'] as String? ?? '',
+    minutes: (json['minutes'] as num?)?.toInt() ?? 0,
+    miles: (json['miles'] as num?)?.toDouble() ?? 0,
+    extraMiles: (json['extraMiles'] as num?)?.toDouble() ?? 0,
+    freeMinutes: (json['free'] as num?)?.toInt() ?? 0,
+  );
 }
 
 class ClientLocation {
@@ -158,9 +361,14 @@ class ClientLocation {
     this.lat,
     this.lng,
     this.large = false,
+    this.travel,
   });
 
   final String id;
+
+  /// The drive here from where travel fees are measured, once Google has
+  /// measured it.
+  final TravelMeasure? travel;
 
   /// A big property (a school, campus or park): the phone counts you as
   /// there anywhere within [largeSiteMeters] of its map pin, not just
@@ -174,16 +382,21 @@ class ClientLocation {
   final double? lat;
   final double? lng;
 
-  ClientLocation copyWith({String? label, Place? place, bool? large}) =>
-      ClientLocation(
-        id: id,
-        label: label ?? this.label,
-        address: place?.address ?? address,
-        placeId: place == null ? placeId : place.placeId,
-        lat: place == null ? lat : place.lat,
-        lng: place == null ? lng : place.lng,
-        large: large ?? this.large,
-      );
+  ClientLocation copyWith({
+    String? label,
+    Place? place,
+    bool? large,
+    TravelMeasure? travel,
+  }) => ClientLocation(
+    id: id,
+    label: label ?? this.label,
+    address: place?.address ?? address,
+    placeId: place == null ? placeId : place.placeId,
+    lat: place == null ? lat : place.lat,
+    lng: place == null ? lng : place.lng,
+    large: large ?? this.large,
+    travel: travel ?? this.travel,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -193,6 +406,7 @@ class ClientLocation {
     if (lat != null) 'lat': lat,
     if (lng != null) 'lng': lng,
     if (large) 'large': true,
+    if (travel != null) 'travel': travel!.toJson(),
   };
 
   factory ClientLocation.fromJson(Map<String, dynamic> json) => ClientLocation(
@@ -203,6 +417,9 @@ class ClientLocation {
     lat: (json['lat'] as num?)?.toDouble(),
     lng: (json['lng'] as num?)?.toDouble(),
     large: json['large'] as bool? ?? false,
+    travel: json['travel'] is Map<String, dynamic>
+        ? TravelMeasure.fromJson(json['travel'] as Map<String, dynamic>)
+        : null,
   );
 }
 
@@ -216,6 +433,9 @@ class ClientContact {
     this.email = '',
     this.label = '',
     this.signsPolicies = false,
+    this.pays = false,
+    this.payment,
+    this.taxReceipt = false,
   });
 
   final String id;
@@ -229,12 +449,31 @@ class ClientContact {
   /// They need to sign the policies form before the client is signed.
   final bool signsPolicies;
 
+  /// They pay for sessions (some or all).
+  final bool pays;
+
+  /// How they like to pay, if they pay and it's known.
+  final PreferredPayment? payment;
+
+  /// They need receipts for their taxes.
+  final bool taxReceipt;
+
+  /// "Venmo · tax receipt", or "" if nothing's known.
+  String get paysHow => [
+    if (payment != null) payment!.label,
+    if (taxReceipt) 'tax receipt',
+  ].join(' · ');
+
   ClientContact copyWith({
     String? name,
     String? phone,
     String? email,
     String? label,
     bool? signsPolicies,
+    bool? pays,
+    PreferredPayment? payment,
+    bool clearPayment = false,
+    bool? taxReceipt,
   }) => ClientContact(
     id: id,
     name: name ?? this.name,
@@ -242,6 +481,9 @@ class ClientContact {
     email: email ?? this.email,
     label: label ?? this.label,
     signsPolicies: signsPolicies ?? this.signsPolicies,
+    pays: pays ?? this.pays,
+    payment: clearPayment ? null : (payment ?? this.payment),
+    taxReceipt: taxReceipt ?? this.taxReceipt,
   );
 
   Map<String, dynamic> toJson() => {
@@ -251,6 +493,9 @@ class ClientContact {
     if (email.isNotEmpty) 'email': email,
     if (label.isNotEmpty) 'label': label,
     if (signsPolicies) 'signsPolicies': true,
+    if (pays) 'pays': true,
+    if (payment != null) 'payment': payment!.name,
+    if (taxReceipt) 'taxReceipt': true,
   };
 
   factory ClientContact.fromJson(Map<String, dynamic> json) => ClientContact(
@@ -260,6 +505,9 @@ class ClientContact {
     email: json['email'] as String? ?? '',
     label: json['label'] as String? ?? '',
     signsPolicies: json['signsPolicies'] as bool? ?? false,
+    pays: json['pays'] as bool? ?? false,
+    payment: PreferredPayment.byName(json['payment']),
+    taxReceipt: json['taxReceipt'] as bool? ?? false,
   );
 }
 
@@ -283,11 +531,18 @@ class SavedAddress {
     this.contactName = '',
     this.contactLabel = '',
     this.primarySigns = true,
+    this.primaryPays = true,
+    this.primaryPayment,
+    this.primaryTaxReceipt = false,
     this.billing = const {},
     this.sessionEdits = const {},
+    this.charges = const [],
     this.hourlyRate = defaultHourlyRate,
+    this.travel,
+    this.noTravelFee = false,
     this.policiesSignedOn,
     this.consultationOn,
+    this.consultationAt,
     this.storedStatus,
     this.scheduled = const [],
     this.notes = '',
@@ -339,6 +594,14 @@ class SavedAddress {
   /// when, say, a family member signs for them).
   final bool primarySigns;
 
+  /// The client themself pays (usually; not when, say, an adult child
+  /// pays for a parent).
+  final bool primaryPays;
+
+  /// How the client likes to pay, and whether they need tax receipts.
+  final PreferredPayment? primaryPayment;
+  final bool primaryTaxReceipt;
+
   /// Who needs to sign the policies form: contact IDs, and null for the
   /// client themself.
   Set<String?> get policySigners => {
@@ -355,9 +618,30 @@ class SavedAddress {
     phone: phone,
     email: email,
     label: contactLabel.isEmpty ? 'Primary' : contactLabel,
+    pays: primaryPays,
+    payment: primaryPayment,
+    taxReceipt: primaryTaxReceipt,
   );
 
   static const primaryContactId = 'primary';
+
+  /// The client, then their other contacts.
+  List<ClientContact> get everyone => [primaryContact, ...contacts];
+
+  /// Everyone who pays.
+  List<ClientContact> get payers => [
+    for (final p in everyone)
+      if (p.pays) p,
+  ];
+
+  /// Who pays for a session unless another payer is picked: the first who
+  /// pays, else the client.
+  ClientContact get defaultPayer => payers.firstOrNull ?? primaryContact;
+
+  /// The contact with [id] (null: [defaultPayer]), or [defaultPayer] if
+  /// they've been removed.
+  ClientContact payer(String? id) =>
+      everyone.where((p) => p.id == id).firstOrNull ?? defaultPayer;
 
   /// Billing status of each session, by session key (see
   /// `ClientJobEntry.billingKeys`).
@@ -366,8 +650,18 @@ class SavedAddress {
   /// Corrections to sessions, by session key (like [billing]).
   final Map<String, SessionEdit> sessionEdits;
 
+  /// Bills for extra work, and for extra time on sessions.
+  final List<ClientCharge> charges;
+
   /// What this client pays per hour, in dollars.
   final double hourlyRate;
+
+  /// The drive from where travel fees are measured, once Google has
+  /// measured it.
+  final TravelMeasure? travel;
+
+  /// No travel fee for this client, however far away they are.
+  final bool noTravelFee;
 
   /// The day the client signed the policies document (a calendar date,
   /// no time). Null until they sign.
@@ -375,6 +669,10 @@ class SavedAddress {
 
   /// The day of the free consultation (a calendar date), once done.
   final DateTime? consultationOn;
+
+  /// When the consultation is booked for (local time), if it was seen on
+  /// the calendar.
+  final DateTime? consultationAt;
 
   /// The status as set in the app. Null for clients saved before the
   /// five statuses existed (see [status]).
@@ -408,6 +706,61 @@ class SavedAddress {
     lat: lat,
     lng: lng,
   );
+
+  /// The addresses booking [b] goes to, in order: null for the main
+  /// address, else the other address. Stops whose address was removed
+  /// are left out; with none left, it's the main address.
+  List<ClientLocation?> stopsOf(ScheduledJob b) {
+    final out = <ClientLocation?>[
+      for (final id in b.stops)
+        if (id == ScheduledJob.mainStop)
+          null
+        else if (locations.where((l) => l.id == id).firstOrNull
+            case final ClientLocation l)
+          l,
+    ];
+    return out.isEmpty ? const [null] : out;
+  }
+
+  /// [stop] (from [stopsOf]) as a place to drive to.
+  Place placeAt(ClientLocation? stop) => stop == null
+      ? toPlace()
+      : Place(
+          label: '$name (${stop.label})',
+          address: stop.address,
+          placeId: stop.placeId,
+          lat: stop.lat,
+          lng: stop.lng,
+        );
+
+  /// Where booking [b] starts: its first address.
+  Place placeOf(ScheduledJob b) => placeAt(stopsOf(b).first);
+
+  /// Where booking [b] ends: its last address.
+  Place lastPlaceOf(ScheduledJob b) => placeAt(stopsOf(b).last);
+
+  /// The drive from where travel fees are measured to [stop], if measured
+  /// for its current address.
+  TravelMeasure? travelTo(ClientLocation? stop) {
+    final t = stop == null ? travel : stop.travel;
+    final to = stop == null ? address : stop.address;
+    return t != null && t.to == to ? t : null;
+  }
+
+  /// The drive to the farthest of booking [b]'s addresses (by miles from
+  /// where travel fees are measured), which its travel fee is charged on.
+  /// Null when none of them is measured yet.
+  ({ClientLocation? stop, TravelMeasure travel})? farthestOf(ScheduledJob? b) {
+    ({ClientLocation? stop, TravelMeasure travel})? best;
+    for (final stop in b == null ? const [null] : stopsOf(b)) {
+      final t = travelTo(stop) ?? (stop == null ? travel : null);
+      if (t == null) continue;
+      if (best == null || t.miles > best.travel.miles) {
+        best = (stop: stop, travel: t);
+      }
+    }
+    return best;
+  }
 
   /// Every place this client is visited, each as its own entry so trip
   /// search, matching and automatic trips treat them all alike: the main
@@ -465,11 +818,19 @@ class SavedAddress {
       contactName: contactName,
       contactLabel: contactLabel,
       primarySigns: primarySigns,
+      primaryPays: primaryPays,
+      primaryPayment: primaryPayment,
+      primaryTaxReceipt: primaryTaxReceipt,
       billing: billing,
       sessionEdits: sessionEdits,
+      charges: charges,
       hourlyRate: hourlyRate,
+      // Measured again for the new main address.
+      travel: travel,
+      noTravelFee: noTravelFee,
       policiesSignedOn: policiesSignedOn,
       consultationOn: consultationOn,
+      consultationAt: consultationAt,
       storedStatus: storedStatus,
       scheduled: scheduled,
       notes: notes,
@@ -492,13 +853,22 @@ class SavedAddress {
     String? contactName,
     String? contactLabel,
     bool? primarySigns,
+    bool? primaryPays,
+    PreferredPayment? primaryPayment,
+    bool clearPrimaryPayment = false,
+    bool? primaryTaxReceipt,
     Map<String, SessionBilling>? billing,
     Map<String, SessionEdit>? sessionEdits,
+    List<ClientCharge>? charges,
     double? hourlyRate,
+    TravelMeasure? travel,
+    bool? noTravelFee,
     DateTime? policiesSignedOn,
     bool clearPoliciesSigned = false,
     DateTime? consultationOn,
     bool clearConsultation = false,
+    DateTime? consultationAt,
+    bool clearConsultationAt = false,
     ClientStatus? status,
     List<ScheduledJob>? scheduled,
     String? notes,
@@ -519,15 +889,26 @@ class SavedAddress {
     contactName: contactName ?? this.contactName,
     contactLabel: contactLabel ?? this.contactLabel,
     primarySigns: primarySigns ?? this.primarySigns,
+    primaryPays: primaryPays ?? this.primaryPays,
+    primaryPayment: clearPrimaryPayment
+        ? null
+        : (primaryPayment ?? this.primaryPayment),
+    primaryTaxReceipt: primaryTaxReceipt ?? this.primaryTaxReceipt,
     billing: billing ?? this.billing,
     sessionEdits: sessionEdits ?? this.sessionEdits,
+    charges: charges ?? this.charges,
     hourlyRate: hourlyRate ?? this.hourlyRate,
+    travel: travel ?? this.travel,
+    noTravelFee: noTravelFee ?? this.noTravelFee,
     policiesSignedOn: clearPoliciesSigned
         ? null
         : policiesSignedOn ?? this.policiesSignedOn,
     consultationOn: clearConsultation
         ? null
         : consultationOn ?? this.consultationOn,
+    consultationAt: clearConsultationAt
+        ? null
+        : consultationAt ?? this.consultationAt,
     storedStatus: status ?? storedStatus,
     scheduled: scheduled ?? this.scheduled,
     notes: notes ?? this.notes,
@@ -553,18 +934,25 @@ class SavedAddress {
     if (contactName.isNotEmpty) 'contactName': contactName,
     if (contactLabel.isNotEmpty) 'contactLabel': contactLabel,
     if (!primarySigns) 'primarySigns': false,
+    if (!primaryPays) 'primaryPays': false,
+    if (primaryPayment != null) 'primaryPayment': primaryPayment!.name,
+    if (primaryTaxReceipt) 'primaryTaxReceipt': true,
     if (billing.isNotEmpty)
       'billing': {for (final e in billing.entries) e.key: e.value.toJson()},
     if (sessionEdits.isNotEmpty)
       'sessionEdits': {
         for (final e in sessionEdits.entries) e.key: e.value.toJson(),
       },
+    if (charges.isNotEmpty) 'charges': [for (final c in charges) c.toJson()],
+    if (travel != null) 'travel': travel!.toJson(),
+    if (noTravelFee) 'noTravelFee': true,
     // Left out at the default, so clients saved before rates existed
     // sync unchanged.
     if (hourlyRate != defaultHourlyRate) 'hourlyRate': hourlyRate,
     if (policiesSignedOn != null)
       'policiesSignedOn': _dateOnly(policiesSignedOn!),
     if (consultationOn != null) 'consultationOn': _dateOnly(consultationOn!),
+    if (consultationAt != null) 'consultationAt': _localIso(consultationAt!),
     // Left out for older clients until changed, so they sync unchanged.
     if (storedStatus != null) 'status': storedStatus!.name,
     if (scheduled.isNotEmpty)
@@ -596,6 +984,9 @@ class SavedAddress {
     contactName: json['contactName'] as String? ?? '',
     contactLabel: json['contactLabel'] as String? ?? '',
     primarySigns: json['primarySigns'] as bool? ?? true,
+    primaryPays: json['primaryPays'] as bool? ?? true,
+    primaryPayment: PreferredPayment.byName(json['primaryPayment']),
+    primaryTaxReceipt: json['primaryTaxReceipt'] as bool? ?? false,
     billing: {
       for (final e
           in ((json['billing'] as Map<String, dynamic>?) ?? const {}).entries)
@@ -607,13 +998,24 @@ class SavedAddress {
               .entries)
         e.key: SessionEdit.fromJson(e.value as Map<String, dynamic>),
     },
+    charges: [
+      for (final c in (json['charges'] as List?) ?? const [])
+        ClientCharge.fromJson(c as Map<String, dynamic>),
+    ],
     hourlyRate: (json['hourlyRate'] as num?)?.toDouble() ?? defaultHourlyRate,
+    travel: json['travel'] is Map<String, dynamic>
+        ? TravelMeasure.fromJson(json['travel'] as Map<String, dynamic>)
+        : null,
+    noTravelFee: json['noTravelFee'] as bool? ?? false,
     policiesSignedOn: json['policiesSignedOn'] == null
         ? null
         : _parseDate(json['policiesSignedOn'] as String),
     consultationOn: json['consultationOn'] == null
         ? null
         : _parseDate(json['consultationOn'] as String),
+    consultationAt: json['consultationAt'] == null
+        ? null
+        : DateTime.parse(json['consultationAt'] as String),
     storedStatus: ClientStatus.values
         .where((s) => s.name == json['status'])
         .firstOrNull,

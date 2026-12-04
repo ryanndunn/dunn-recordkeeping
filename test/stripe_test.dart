@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:mileage_log/models/business_settings.dart';
 import 'package:mileage_log/models/money.dart';
 import 'package:mileage_log/models/saved_address.dart';
 import 'package:mileage_log/services/client_jobs.dart';
@@ -158,6 +159,7 @@ void main() {
             end: DateTime(2026, 11, day, 9 + hours),
           ),
         );
+    const biz = BusinessSettings();
     SavedAddress client([Map<String, SessionBilling> billing = const {}]) =>
         SavedAddress(
           id: 'c',
@@ -169,14 +171,20 @@ void main() {
 
     test('the one unpaid session billing that amount', () {
       final sessions = [booked('a', 18), booked('b', 25, hours: 2)];
-      expect(pickSession(pay(300), client(), sessions)?.scheduled?.id, 'a');
-      expect(pickSession(pay(200), client(), sessions)?.scheduled?.id, 'b');
-      expect(pickSession(pay(250), client(), sessions), isNull);
+      expect(
+        pickSession(pay(300), client(), sessions, biz)?.scheduled?.id,
+        'a',
+      );
+      expect(
+        pickSession(pay(200), client(), sessions, biz)?.scheduled?.id,
+        'b',
+      );
+      expect(pickSession(pay(250), client(), sessions, biz), isNull);
     });
 
     test('two sessions for the same amount: ask', () {
       final sessions = [booked('a', 18), booked('b', 25)];
-      expect(pickSession(pay(300), client(), sessions), isNull);
+      expect(pickSession(pay(300), client(), sessions, biz), isNull);
     });
 
     test('paid sessions are skipped, unless marked paid by Stripe by hand', () {
@@ -188,7 +196,10 @@ void main() {
           amount: 300,
         ),
       });
-      expect(pickSession(pay(300), paidByCash, sessions)?.scheduled?.id, 'b');
+      expect(
+        pickSession(pay(300), paidByCash, sessions, biz)?.scheduled?.id,
+        'b',
+      );
       final markedStripe = client({
         'b': const SessionBilling(
           status: BillingStatus.paid,
@@ -197,7 +208,7 @@ void main() {
         ),
       });
       expect(
-        pickSession(pay(300), markedStripe, sessions)?.scheduled?.id,
+        pickSession(pay(300), markedStripe, sessions, biz)?.scheduled?.id,
         'b',
         reason: 'it was this payment, recorded by hand',
       );
@@ -209,7 +220,7 @@ void main() {
           stripeId: 'cs_other',
         ),
       });
-      expect(pickSession(pay(300), linked, sessions)?.scheduled?.id, 'b');
+      expect(pickSession(pay(300), linked, sessions, biz)?.scheduled?.id, 'b');
     });
 
     test('linking marks it paid; unlinking puts it back', () {

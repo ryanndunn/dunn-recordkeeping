@@ -8,6 +8,7 @@ import '../../state/money_provider.dart';
 import '../../state/providers.dart';
 import '../../widgets/client_dialog.dart';
 import '../../widgets/page_body.dart';
+import '../../widgets/ledger_table.dart' show striped;
 import '../../widgets/refresh_all_button.dart';
 import '../clients/client_page.dart';
 import '../clients/client_status.dart';
@@ -204,15 +205,19 @@ class _ClubScreenState extends ConsumerState<ClubScreen> {
           padding: EdgeInsets.symmetric(vertical: 16),
           child: Text('No members match.'),
         ),
-      for (final m in shown)
-        _MemberTile(
-          member: m,
-          isNew: m.joined != null && now.difference(m.joined!) < _newFor,
-          onTap: () => showMemberDialog(context, member: m),
-          onOpenClient: m.client == null
-              ? null
-              : () => _openClient(m.client!.id),
-          onAddAsClient: m.client == null ? () => _addAsClient(m) : null,
+      for (final (i, m) in shown.indexed)
+        striped(
+          context,
+          i,
+          _MemberTile(
+            member: m,
+            isNew: m.joined != null && now.difference(m.joined!) < _newFor,
+            onTap: () => showMemberDialog(context, member: m),
+            onOpenClient: m.client == null
+                ? null
+                : () => _openClient(m.client!.id),
+            onAddAsClient: m.client == null ? () => _addAsClient(m) : null,
+          ),
         ),
     ];
   }

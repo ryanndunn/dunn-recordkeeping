@@ -48,6 +48,7 @@ Each step says who does it: **You**, or **Claude** (ask in the Claude app). Tick
 ## Part 2 · Let the business account sign in (one time)
 
 - [ ] **5. Google Cloud console → Google Auth Platform** (the project the app uses) · *You*
+  - [ ] **Data Access:** the scopes include `calendar.events` (next to `calendar.readonly`), so the app can put sessions on the calendar.
   - [ ] **Audience → Test users:** add the business email address.
   - [ ] Better: **Audience → Publish app**. Apps left in Testing make you sign in again about every 7 days. When signing in you may see "Google hasn't verified this app". Choose **Advanced → Go to Mileage Log**.
 
@@ -89,7 +90,12 @@ These belong to the account, so they start empty after the switch.
 - [ ] **13. Stripe:** **Settings → Stripe → Connect Stripe**, then paste the `rk_live_` key.
   The app reads payments from the start of last year. Payments it can't match on its own show under **Needs a session** on the Stripe page. Assign each one to its session, or mark it "Not a client's session".
 
-- [ ] **14. Calendar:** **Calendar tab → Connect**, signed in as the business account.
+- [ ] **14. Calendar:** **Calendar tab → Connect**, signed in as the business account, on the Mac and on the phone. Then:
+  - [ ] **Settings → Booking → Put sessions on:** pick the shared calendar. Sessions already booked go on it.
+  - [ ] **Settings → Booking → Open hours:** set the days and hours sessions can be booked.
+  - [ ] **Settings → Pricing:** check the night & weekend surcharge and the travel fee.
+  - [ ] On the phone, allow **Reminders on the minute** (Settings → Booking) if it asks.
+  - [ ] In Google Calendar, open the consultation **appointment schedule → Booked appointment settings → Check calendar availability**, and make sure the shared calendar is ticked, so consultation slots skip booked sessions.
 
 ---
 

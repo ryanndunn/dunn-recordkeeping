@@ -35,21 +35,22 @@ enum BillVia {
   final String label;
 }
 
-/// Who a bill goes to by default: a contact labelled as paying (with a
-/// phone or email), else the client, else anyone reachable.
-ClientContact billRecipient(SavedAddress client) {
-  final people = [client.primaryContact, ...client.contacts];
+/// Who a bill goes to by default: who pays for [session] (picked on the
+/// session, else the client's default payer) when they have a phone or
+/// email, else the client, else anyone reachable.
+ClientContact billRecipient(SavedAddress client, [ClientJobEntry? session]) {
   bool reachable(ClientContact p) => p.phone.isNotEmpty || p.email.isNotEmpty;
-  return people
-          .where((p) => reachable(p) && p.label.toLowerCase().contains('pay'))
-          .firstOrNull ??
-      (reachable(client.primaryContact) ? client.primaryContact : null) ??
-      people.where(reachable).firstOrNull ??
-      client.primaryContact;
+  final payer = session == null
+      ? client.defaultPayer
+      : payerOf(client, session);
+  if (reachable(payer)) return payer;
+  if (reachable(client.primaryContact)) return client.primaryContact;
+  return client.everyone.where(reachable).firstOrNull ?? client.primaryContact;
 }
 
 /// The bill's message: amount, session day, and (with Stripe) where to
-/// pay ([link], or [linkToken] until the link is made).
+/// pay ([link], or [linkToken] until the link is made). A session still
+/// ahead is asked to be paid ahead; a bill for extras says what it's for.
 String billMessage({
   required String name,
   required ClientJobEntry session,
@@ -60,12 +61,24 @@ String billMessage({
   final d = session.scheduled?.start ?? session.start;
   final hi = first.isEmpty ? 'Hi' : 'Hi $first';
   final total = amount == null ? '' : ' (${formatDollars(amount)})';
-  if (link == null) {
-    return '$hi, here\'s the bill for your organizing session on '
-        '${formatShortDate(d)}$total. Thank you!';
+  final charge = session.charge;
+  final String bill;
+  if (charge != null) {
+    bill = charge.sessionKey != null
+        ? '$hi, here\'s the bill for the extra time at your organizing '
+              'session on ${formatShortDate(charge.date)}$total.'
+        : '$hi, here\'s the bill for extra work on '
+              '${formatShortDate(charge.date)}: ${charge.description}$total.';
+  } else if (session.state == ClientJobState.upcoming) {
+    bill =
+        '$hi, your organizing session on ${formatShortDate(d)} is booked. '
+        'Here\'s the pre-payment$total.';
+  } else {
+    bill =
+        '$hi, here\'s the bill for your organizing session on '
+        '${formatShortDate(d)}$total.';
   }
-  return '$hi, here\'s the bill for your organizing session on '
-      '${formatShortDate(d)}$total. You can pay here: $link';
+  return link == null ? '$bill Thank you!' : '$bill You can pay here: $link';
 }
 
 class _SendBillDialog extends ConsumerStatefulWidget {
@@ -100,9 +113,14 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
     final client = _client!;
     final billing = billingFor(client, widget.session);
     _amount.text = amountText(
-      billing.link?.amount ?? sessionAmount(client, widget.session),
+      billing.link?.amount ??
+          sessionAmount(
+            client,
+            widget.session,
+            ref.read(settingsProvider).business,
+          ),
     );
-    _to = billRecipient(client);
+    _to = billRecipient(client, widget.session);
     _via = _to.phone.isNotEmpty
         ? BillVia.text
         : _to.email.isNotEmpty

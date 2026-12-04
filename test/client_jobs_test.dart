@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mileage_log/models/business_settings.dart';
 import 'package:mileage_log/models/job.dart';
 import 'package:mileage_log/models/place.dart';
 import 'package:mileage_log/models/saved_address.dart';
@@ -179,6 +180,7 @@ void main() {
       jobs: const [],
       trips: const [],
       now: DateTime(2026, 11, 19),
+      biz: const BusinessSettings(),
     );
     expect(
       [for (final r in rows) '${r.status.name}:${r.session.scheduled!.id}'],

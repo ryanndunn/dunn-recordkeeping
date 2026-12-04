@@ -11,9 +11,13 @@ import 'features/clients/clients_screen.dart';
 import 'features/leads/leads_screen.dart';
 import 'features/payments/payments_screen.dart';
 import 'features/settings/settings_screen.dart';
+import 'state/calendar_provider.dart';
 import 'state/leads_provider.dart';
 import 'state/providers.dart';
+import 'state/session_alarms_provider.dart';
+import 'state/session_calendar.dart';
 import 'state/stripe_provider.dart';
+import 'state/travel_measures.dart';
 
 class MileageApp extends StatelessWidget {
   const MileageApp({super.key});
@@ -90,6 +94,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   int _index = 0;
   late final AppLifecycleListener _lifecycle;
   Timer? _inboxTimer;
+  Timer? _clientsTimer;
 
   @override
   void initState() {
@@ -102,6 +107,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       await ref.read(autoTripProvider.notifier).refresh();
       await syncJobWatcher(ref.read(localStoreProvider));
       await ref.read(syncProvider.notifier).restore();
+      await _sessionsCatchUp(startup: true);
     });
     _lifecycle = AppLifecycleListener(
       onResume: () async {
@@ -110,6 +116,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         await syncJobWatcher(ref.read(localStoreProvider));
         await ref.read(syncProvider.notifier).syncNow();
         await ref.read(stripeProvider.notifier).watch();
+        await _sessionsCatchUp();
       },
     );
     // Arrivals detected while the app is open show up within a minute, and
@@ -126,9 +133,47 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     await ref.read(tripsProvider.notifier).mergeInbox();
   }
 
+  /// Booked sessions: at [startup], loads the calendar (to spot booked
+  /// consultations and sessions missing from it). Then puts sessions
+  /// waiting for calendar access on it, sets the phone's reminders for
+  /// the coming week, and measures drives for the travel fee.
+  Future<void> _sessionsCatchUp({bool startup = false}) async {
+    Future<void> quietly(Future<void> Function() f) async {
+      try {
+        await f();
+      } catch (_) {
+        // Tried again on the next start, resume or change.
+      }
+    }
+
+    if (startup) {
+      final now = ref.read(clockProvider)();
+      final today = DateTime(now.year, now.month, now.day);
+      await quietly(
+        () => ref
+            .read(calendarProvider.notifier)
+            .show(today, today.add(const Duration(days: 28))),
+      );
+    }
+    await quietly(() => ref.read(sessionCalendarProvider.notifier).flush());
+    await quietly(() => ref.read(sessionAlarmsProvider).reschedule());
+    await quietly(() => ref.read(travelMeasuresProvider).run());
+  }
+
+  /// Clients changed (here or synced from the other device): set the
+  /// reminders again and measure new addresses, once things settle.
+  void _clientsChanged() {
+    _clientsTimer?.cancel();
+    _clientsTimer = Timer(const Duration(seconds: 3), () async {
+      await ref.read(sessionAlarmsProvider).reschedule();
+      await ref.read(travelMeasuresProvider).run();
+    });
+  }
+
   @override
   void dispose() {
     _inboxTimer?.cancel();
+    _clientsTimer?.cancel();
     _lifecycle.dispose();
     super.dispose();
   }
@@ -146,13 +191,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   /// when a client page (or the Mileage Log) opens.
   final _tabs = [for (final _ in _pages) GlobalKey<NavigatorState>()];
 
+  /// Every tap on the bottom bar opens that tab's main page, not a page
+  /// visited within it earlier.
   void _select(int i) {
-    if (i == _index) {
-      // Tapping the open tab goes back to its first page.
-      _tabs[i].currentState?.popUntil((r) => r.isFirst);
-    } else {
-      setState(() => _index = i);
-    }
+    _tabs[i].currentState?.popUntil((r) => r.isFirst);
+    if (i != _index) setState(() => _index = i);
   }
 
   /// The phone's back button: back within the tab, then to Clients, then
@@ -171,6 +214,20 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final newLeads = ref.watch(openLeadsProvider).length;
+    ref.listen(addressesProvider, (_, _) => _clientsChanged());
+    ref.listen(
+      settingsProvider.select(
+        (s) => (
+          s.home,
+          s.business.travelOn,
+          s.business.travelFrom,
+          s.business.freeDriveMinutes,
+          s.business.leaveBufferMinutes,
+          s.business.wrapUpMinutes,
+        ),
+      ),
+      (_, _) => _clientsChanged(),
+    );
     // A bill just paid through Stripe: say so, wherever you are.
     ref.listen(stripePaidNoticesProvider, (_, notices) {
       if (notices.isEmpty) return;

@@ -97,17 +97,21 @@ List<LedgerPayment> allPayments({
         continue;
       }
       final booked = c.scheduled.where((s) => s.id == e.key).firstOrNull;
+      final charge = c.charges.where((x) => x.id == e.key).firstOrNull;
       final day = _dayKey(e.key);
-      final sessionDay = booked?.start ?? day;
+      final sessionDay = booked?.start ?? charge?.date ?? day;
       out.add(
         LedgerPayment(
           id: 'session:${c.id}:${e.key}',
           kind: PaymentKind.session,
           date: b.paidOn ?? sessionDay ?? DateTime(1970),
-          amount: b.amount ?? booked?.billFor(c.hourlyRate) ?? 0,
+          amount:
+              b.amount ?? charge?.amount ?? booked?.billFor(c.hourlyRate) ?? 0,
           source: IncomeSource.session,
           from: c.name,
-          description: sessionDay == null
+          description: charge != null
+              ? _chargeText(charge)
+              : sessionDay == null
               ? 'Session'
               : 'Session ${_short(sessionDay)}',
           method: b.method,
@@ -125,6 +129,9 @@ List<LedgerPayment> allPayments({
     final booked = forSession
         ? client?.scheduled.where((s) => s.id == d!.sessionKey).firstOrNull
         : null;
+    final charge = forSession
+        ? client?.charges.where((x) => x.id == d!.sessionKey).firstOrNull
+        : null;
     final sessionDay = forSession
         ? booked?.start ?? _dayKey(d!.sessionKey!)
         : null;
@@ -137,7 +144,9 @@ List<LedgerPayment> allPayments({
         amount: p.net,
         source: forSession ? IncomeSource.session : IncomeSource.other,
         from: client?.name ?? p.who,
-        description: forSession
+        description: charge != null
+            ? '${_chargeText(charge)} (Stripe)'
+            : forSession
             ? sessionDay == null
                   ? 'Session (Stripe)'
                   : 'Session ${_short(sessionDay)} (Stripe)'
@@ -179,6 +188,10 @@ List<LedgerPayment> allPayments({
 
 /// The day in a "day:2026-11-14" billing key (sessions from before
 /// sessions were tracked).
+/// "Extra: Researched storage units 12/01/26", for a bill for extras.
+String _chargeText(ClientCharge c) =>
+    'Extra: ${c.description} ${_short(c.date)}';
+
 DateTime? _dayKey(String key) {
   if (!key.startsWith('day:')) return null;
   final p = key.substring(4).split('-');

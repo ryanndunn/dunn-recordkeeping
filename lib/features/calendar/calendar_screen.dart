@@ -1,19 +1,25 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:uuid/uuid.dart';
 
+import '../../models/app_settings.dart';
 import '../../models/saved_address.dart';
 import '../../services/availability_link.dart';
+import '../../services/client_jobs.dart' show SessionRow;
 import '../../services/google_calendar.dart';
-import '../../services/jobs.dart' show formatClock;
+import '../../services/jobs.dart' show formatClock, formatHours;
+import '../../state/bookings.dart';
 import '../../state/calendar_provider.dart';
+import '../../state/money_provider.dart';
 import '../../state/providers.dart';
+import '../../state/session_calendar.dart';
 import '../clients/client_page.dart';
+import '../payments/session_details_page.dart' show openSessionDetails;
+import '../sessions/add_session_dialog.dart';
 import '../../widgets/refresh_all_button.dart';
 
-const _uuid = Uuid();
 const _hourHeight = 48.0;
 const _gutter = 48.0;
 
@@ -35,6 +41,8 @@ const _months = [
 
 DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
 
+typedef TimeSpan = ({DateTime start, DateTime end});
+
 /// Something on the calendar: a Google event or a booked session.
 class _Item {
   const _Item({
@@ -43,7 +51,8 @@ class _Item {
     required this.title,
     required this.color,
     required this.onTap,
-    this.session = false,
+    this.clientId,
+    this.booking,
   });
 
   final DateTime start;
@@ -52,14 +61,112 @@ class _Item {
   final Color color;
   final VoidCallback onTap;
 
-  /// A client session booked in the app (drawn outlined).
-  final bool session;
+  /// A client session booked in the app (drawn outlined, and can be
+  /// dragged to another time).
+  final String? clientId;
+  final ScheduledJob? booking;
+
+  bool get session => booking != null;
 }
 
-/// Your Google Calendar with clients' booked sessions on it, to fit
-/// sessions between personal events. Tap a free spot to book a session
-/// there. Consultation availability (Google appointment schedules) is a
-/// button away.
+/// How long to keep free around a session for the drive: the client's
+/// drive time from where travel is measured, else half an hour.
+Duration _driveBuffer(SavedAddress c) =>
+    Duration(minutes: (c.travel?.minutes ?? 30).clamp(15, 90));
+
+/// Busy times from [events] (timed events shown as busy, not the app's
+/// own session events) and [clients]' sessions, with drive time around
+/// each session.
+List<TimeSpan> busyTimes(
+  List<CalendarEvent> events,
+  List<SavedAddress> clients,
+) => [
+  for (final e in events)
+    if (!e.allDay && e.busy && e.sessionId == null)
+      (start: e.start, end: e.end),
+  for (final c in clients)
+    if (c.status != ClientStatus.archived)
+      for (final b in c.scheduled)
+        if (!b.undated)
+          (
+            start: b.start.subtract(_driveBuffer(c)),
+            end: (b.end ?? b.start.add(const Duration(hours: 3))).add(
+              _driveBuffer(c),
+            ),
+          ),
+];
+
+/// Open time on [day]: its open hours (from Settings) less busy times.
+List<TimeSpan> openOn(DateTime day, BusinessSettings biz, List<TimeSpan> busy) {
+  final hours = biz.openHours[day.weekday];
+  return openings(
+    day,
+    hours == null ? null : (start: hours.start, end: hours.end),
+    busy,
+  );
+}
+
+/// The session calendar picker: calendars this account can add events
+/// to. Picking one puts every upcoming session on it.
+Future<void> pickSessionsCalendar(BuildContext context, WidgetRef ref) async {
+  final cal = ref.read(calendarProvider);
+  final current = ref.read(settingsProvider).business.sessionsCalendarId;
+  final writable = [
+    for (final c in cal.calendars)
+      if (c.canWrite) c,
+  ];
+  final picked = await showDialog<String>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Put sessions on'),
+      children: [
+        if (writable.isEmpty)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 16),
+            child: Text(
+              'Connect Google Calendar on the Calendar tab first. Only '
+              'calendars you can add events to are listed.',
+            ),
+          ),
+        for (final c in writable)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, c.id),
+            child: Row(
+              children: [
+                CircleAvatar(radius: 8, backgroundColor: Color(c.color)),
+                const SizedBox(width: 12),
+                Expanded(child: Text(c.name)),
+                if (c.id == current) const Icon(Icons.check, size: 18),
+              ],
+            ),
+          ),
+        if (current != null)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, ''),
+            child: const Text('Don\'t put sessions on a calendar'),
+          ),
+      ],
+    ),
+  );
+  if (picked == null) return;
+  final biz = ref.read(settingsProvider).business;
+  await ref
+      .read(settingsProvider.notifier)
+      .setBusiness(
+        picked.isEmpty
+            ? biz.copyWith(clearSessionsCalendar: true)
+            : biz.copyWith(sessionsCalendarId: picked),
+      );
+  if (picked.isNotEmpty) {
+    await ref.read(sessionCalendarProvider.notifier).addAllUpcoming();
+  }
+}
+
+/// Your Google Calendar with clients' booked sessions on it, and your open
+/// time (open hours less events and sessions, with drive time around
+/// them) shaded, to fit sessions between personal events. Tap open time to
+/// book a session there, or drag a session to move it. Consultation
+/// availability (Google appointment schedules) is a button away.
 class CalendarScreen extends ConsumerStatefulWidget {
   const CalendarScreen({super.key});
 
@@ -162,61 +269,62 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     );
   }
 
-  void _openClient(String id) => Navigator.of(context)
-      .push(MaterialPageRoute<void>(builder: (_) => ClientPage(clientId: id)));
+  /// Opens a booked session's details (or the client, if it can't be
+  /// found).
+  void _openSession(String clientId, ScheduledJob b) {
+    final SessionRow? row = ref
+        .read(allSessionsProvider)
+        .where(
+          (r) => r.client.id == clientId && r.session.scheduled?.id == b.id,
+        )
+        .firstOrNull;
+    if (row != null) {
+      openSessionDetails(context, row);
+    } else {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => ClientPage(clientId: clientId)),
+      );
+    }
+  }
 
-  /// A free spot was tapped: book a client there.
-  Future<void> _bookAt(DateTime start) async {
-    final clients = [
-      for (final c in ref.read(addressesProvider))
-        if (c.status != ClientStatus.archived) c,
-    ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    if (clients.isEmpty) return;
-    final client = await showDialog<SavedAddress>(
+  /// A free spot was tapped: book a session there.
+  Future<void> _bookAt(DateTime start) =>
+      showAddSessionDialog(context, start: start);
+
+  /// A session was dragged to [start] (same length): asks, then moves it.
+  Future<void> _moveTo(_Item item, DateTime start) async {
+    final b = item.booking!;
+    final length = (b.end ?? b.start.add(const Duration(hours: 3))).difference(
+      b.start,
+    );
+    final end = start.add(length);
+    if (start == b.start) return;
+    final ok = await showDialog<bool>(
       context: context,
-      builder: (context) => SimpleDialog(
-        title: Text(
-          'Book a session at ${formatClock(start)}, '
-          '${_weekdays[start.weekday - 1]} ${start.month}/${start.day}',
+      builder: (context) => AlertDialog(
+        title: Text('Move ${item.title}\'s session?'),
+        content: Text(
+          'To ${_weekdays[start.weekday - 1]} ${start.month}/${start.day}, '
+          '${formatClock(start)} – ${formatClock(end)}.',
         ),
-        children: [
-          for (final c in clients)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, c),
-              child: Text(c.name),
-            ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Move'),
+          ),
         ],
       ),
     );
-    if (client == null || !mounted) return;
-    final result = await showBookingDialog(
-      context,
-      now: ref.read(clockProvider)(),
-      hourlyRate: client.hourlyRate,
-      initialStart: start,
-      clientName: client.name,
+    if (ok != true || !mounted) return;
+    await saveBooking(
+      ref,
+      clientId: item.clientId!,
+      job: b.copyWith(start: start, end: end),
     );
-    if (result == null || result.delete || result.start == null) return;
-    final latest = ref
-        .read(addressesProvider)
-        .where((c) => c.id == client.id)
-        .firstOrNull;
-    if (latest == null) return;
-    await ref
-        .read(addressesProvider.notifier)
-        .replace(
-          latest.copyWith(
-            scheduled: [
-              ...latest.scheduled,
-              ScheduledJob(
-                id: _uuid.v4(),
-                start: result.start!,
-                end: result.end,
-                notes: result.notes,
-              ),
-            ]..sort((a, b) => a.start.compareTo(b.start)),
-          ),
-        );
   }
 
   Future<void> _chooseCalendars() async {
@@ -250,15 +358,33 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     );
   }
 
+  /// The next openings that fit a session, over the next four weeks.
+  Future<void> _showOpenings() async {
+    final now = ref.read(clockProvider)();
+    final today = _day(now);
+    final until = today.add(const Duration(days: 28));
+    ref.read(calendarProvider.notifier).show(today, until).ignore();
+    final picked = await showModalBottomSheet<DateTime>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => _OpeningsSheet(now: now, until: until),
+    );
+    if (picked != null && mounted) await _bookAt(picked);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final cal = ref.watch(calendarProvider);
     final clients = ref.watch(addressesProvider);
+    final biz = ref.watch(settingsProvider.select((s) => s.business));
+    final writes = ref.watch(sessionCalendarProvider);
     final signedIn = ref.watch(syncProvider.select((s) => s.signedIn));
     final canConnect = ref.watch(googleAccountServiceProvider) != null;
     final now = ref.read(clockProvider)();
+    final dragByLongPress = defaultTargetPlatform == TargetPlatform.android;
 
     return Scaffold(
       appBar: AppBar(
@@ -298,6 +424,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
           }
 
           for (final e in cal.events) {
+            // The app's own session events: drawn as sessions below.
+            if (e.sessionId != null) continue;
             final color = Color(
               cal.calendar(e.calendarId)?.color ?? 0xFF039BE5,
             );
@@ -313,25 +441,29 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
             );
           }
           for (final c in clients) {
+            if (c.status == ClientStatus.archived) continue;
             for (final s in c.scheduled) {
+              if (s.undated) continue;
               place(
                 _Item(
                   start: s.start,
                   end: s.end ?? s.start.add(const Duration(hours: 1)),
                   title: c.name,
                   color: scheme.primary,
-                  session: true,
-                  onTap: () => _openClient(c.id),
+                  clientId: c.id,
+                  booking: s,
+                  onTap: () => _openSession(c.id, s),
                 ),
                 wholeDay: false,
               );
             }
           }
+          final busy = busyTimes(cal.events, clients);
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Where you are, and consultation availability.
+              // Where you are, openings, and consultation availability.
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
                 child: Wrap(
@@ -361,6 +493,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                       child: const Text('Today'),
                     ),
                     const SizedBox(width: 8),
+                    FilledButton.icon(
+                      onPressed: _showOpenings,
+                      icon: const Icon(Icons.event_available_outlined),
+                      label: const Text('Openings'),
+                    ),
                     FilledButton.tonalIcon(
                       onPressed: openAvailabilityEditor,
                       icon: const Icon(Icons.edit_calendar_outlined),
@@ -373,8 +510,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                 _Notice(
                   text: signedIn
                       ? 'Connect Google Calendar to see your personal events '
-                            'here, around clients\' sessions. The app can '
-                            'only read your calendar, never change it.'
+                            'here, around clients\' sessions, and to put '
+                            'sessions on your calendar.'
                       : 'Sign in to Google in Settings, then connect Google '
                             'Calendar to see your events here.',
                   action: signedIn
@@ -384,6 +521,31 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                           child: const Text('Connect'),
                         )
                       : null,
+                ),
+              if (cal.connected == true && writes.readOnly)
+                _Notice(
+                  text:
+                      'Connect Google Calendar again so the app can put '
+                      'sessions on it (it could only read it before).',
+                  action: FilledButton(
+                    onPressed: () async {
+                      await ref.read(calendarProvider.notifier).connect();
+                      await ref.read(sessionCalendarProvider.notifier).flush();
+                    },
+                    child: const Text('Reconnect'),
+                  ),
+                )
+              else if (cal.connected == true &&
+                  biz.sessionsCalendarId == null &&
+                  cal.calendars.any((c) => c.canWrite))
+                _Notice(
+                  text:
+                      'Pick the calendar sessions go on, and every session '
+                      'you add, move or cancel updates it.',
+                  action: FilledButton(
+                    onPressed: () => pickSessionsCalendar(context, ref),
+                    child: const Text('Pick calendar'),
+                  ),
                 ),
               if (cal.error != null)
                 _Notice(
@@ -409,11 +571,22 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                         const _HourLabels(),
                         for (var i = 0; i < days; i++)
                           Expanded(
-                            child: _DayColumn(
-                              day: first.add(Duration(days: i)),
-                              items: timed[i],
-                              now: now,
-                              onEmptyTap: _bookAt,
+                            child: Builder(
+                              builder: (context) {
+                                final d = first.add(Duration(days: i));
+                                return _DayColumn(
+                                  day: d,
+                                  items: timed[i],
+                                  open: openOn(d, biz, busy),
+                                  nightFrom: biz.surchargeOn
+                                      ? biz.nightFrom
+                                      : null,
+                                  now: now,
+                                  onEmptyTap: _bookAt,
+                                  onDrop: _moveTo,
+                                  longPress: dragByLongPress,
+                                );
+                              },
                             ),
                           ),
                       ],
@@ -421,9 +594,189 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                   ),
                 ),
               ),
+              _Legend(surcharge: biz.surchargeOn),
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// What the shading means.
+class _Legend extends StatelessWidget {
+  const _Legend({required this.surcharge});
+
+  final bool surcharge;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    Widget swatch(Color c, String text) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 14,
+          height: 14,
+          decoration: BoxDecoration(
+            color: c,
+            borderRadius: BorderRadius.circular(3),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(text, style: theme.textTheme.labelSmall),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Wrap(
+        spacing: 16,
+        runSpacing: 4,
+        children: [
+          swatch(_openColor(theme.colorScheme), 'Open to book'),
+          if (surcharge)
+            swatch(
+              _nightColor(theme.colorScheme),
+              'Open, night or weekend rate',
+            ),
+          Text(
+            defaultTargetPlatform == TargetPlatform.android
+                ? 'Tap open time to book · hold a session to move it'
+                : 'Click open time to book · drag a session to move it',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Color _openColor(ColorScheme s) => s.brightness == Brightness.dark
+    ? const Color(0xFF2E7D32).withValues(alpha: 0.35)
+    : const Color(0xFF43A047).withValues(alpha: 0.16);
+
+Color _nightColor(ColorScheme s) => s.brightness == Brightness.dark
+    ? const Color(0xFFF9A825).withValues(alpha: 0.30)
+    : const Color(0xFFF9A825).withValues(alpha: 0.22);
+
+/// The next openings at least as long as a session, soonest first: tap
+/// one to book it.
+class _OpeningsSheet extends ConsumerStatefulWidget {
+  const _OpeningsSheet({required this.now, required this.until});
+
+  final DateTime now;
+  final DateTime until;
+
+  @override
+  ConsumerState<_OpeningsSheet> createState() => _OpeningsSheetState();
+}
+
+class _OpeningsSheetState extends ConsumerState<_OpeningsSheet> {
+  Duration _length = const Duration(hours: 3);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cal = ref.watch(calendarProvider);
+    final clients = ref.watch(addressesProvider);
+    final biz = ref.watch(settingsProvider.select((s) => s.business));
+    final busy = busyTimes(cal.events, clients);
+    final found = <TimeSpan>[];
+    for (
+      var d = _day(widget.now);
+      d.isBefore(widget.until) && found.length < 20;
+      d = DateTime(d.year, d.month, d.day + 1)
+    ) {
+      for (final o in openOn(d, biz, busy)) {
+        // Not in the past, and starting on the half hour.
+        var start = o.start.isBefore(widget.now) ? widget.now : o.start;
+        final m = start.minute % 30;
+        if (m != 0 || start.second != 0) {
+          start = DateTime(
+            start.year,
+            start.month,
+            start.day,
+            start.hour,
+            start.minute - m + 30,
+          );
+        }
+        if (o.end.difference(start) >= _length) {
+          found.add((start: start, end: o.end));
+        }
+      }
+    }
+    final loading = cal.loading;
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.7,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text('Openings', style: theme.textTheme.titleLarge),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  for (final h in [1, 2, 3, 4])
+                    ChoiceChip(
+                      label: Text('$h h'),
+                      selected: _length.inHours == h,
+                      onSelected: (_) =>
+                          setState(() => _length = Duration(hours: h)),
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+              child: Text(
+                'Open hours (set in Settings) less your events and sessions, '
+                'with drive time around each session.'
+                '${cal.connected == true ? '' : ' Connect Google Calendar to '
+                          'count your own events too.'}',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+            if (loading) const LinearProgressIndicator(),
+            Expanded(
+              child: found.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        biz.openHours.isEmpty
+                            ? 'No open hours are set. Set them in Settings.'
+                            : 'Nothing that long is open in the next four '
+                                  'weeks.',
+                      ),
+                    )
+                  : ListView(
+                      children: [
+                        for (final o in found)
+                          ListTile(
+                            leading: const Icon(Icons.event_available_outlined),
+                            title: Text(
+                              '${_weekdays[o.start.weekday - 1]} '
+                              '${_months[o.start.month - 1]} ${o.start.day}',
+                            ),
+                            subtitle: Text(
+                              '${formatClock(o.start)} – ${formatClock(o.end)}'
+                              ' · ${formatHours(o.end.difference(o.start))} '
+                              'open',
+                            ),
+                            trailing: const Icon(Icons.add),
+                            onTap: () => Navigator.pop(context, o.start),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -614,26 +967,61 @@ class _HourLabels extends StatelessWidget {
 Color _onColor(Color c) =>
     c.computeLuminance() > 0.5 ? Colors.black87 : Colors.white;
 
-/// One day's hours, with its events and sessions placed by time. Tapping
-/// an empty spot offers to book a session there (on the half hour).
+/// One day's hours, with its open time shaded and its events and sessions
+/// placed by time. Tapping an empty spot offers to book a session there
+/// (on the half hour); a session dropped here moves to that time (on the
+/// quarter hour).
 class _DayColumn extends StatelessWidget {
   const _DayColumn({
     required this.day,
     required this.items,
+    required this.open,
+    required this.nightFrom,
     required this.now,
     required this.onEmptyTap,
+    required this.onDrop,
+    required this.longPress,
   });
 
   final DateTime day;
   final List<_Item> items;
+  final List<TimeSpan> open;
+
+  /// When the night rate starts (minutes after midnight), if charged.
+  final int? nightFrom;
   final DateTime now;
   final void Function(DateTime start) onEmptyTap;
+  final void Function(_Item item, DateTime start) onDrop;
+
+  /// Hold a session to drag it (touch), rather than drag straight away.
+  final bool longPress;
 
   double _y(DateTime t) {
     if (t.isBefore(day)) return 0;
     final next = day.add(const Duration(days: 1));
     if (!t.isBefore(next)) return 24 * _hourHeight;
     return t.difference(day).inMinutes / 60 * _hourHeight;
+  }
+
+  /// [open] split where the night or weekend rate applies.
+  List<({TimeSpan span, bool night})> _shaded() {
+    final weekend = day.weekday >= DateTime.saturday;
+    final night = nightFrom == null
+        ? null
+        : DateTime(day.year, day.month, day.day, 0, nightFrom!);
+    return [
+      for (final o in open)
+        if (nightFrom != null && weekend)
+          (span: o, night: true)
+        else if (night == null || !o.end.isAfter(night))
+          (span: o, night: false)
+        else if (!o.start.isBefore(night))
+          (span: o, night: true)
+        else ...[
+          (span: (start: o.start, end: night), night: false),
+          (span: (start: night, end: o.end), night: true),
+        ],
+    ];
   }
 
   @override
@@ -648,93 +1036,150 @@ class _DayColumn extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapUp: (d) {
-            final minutes = (d.localPosition.dy / _hourHeight * 60).floor();
-            final snapped = (minutes ~/ 30) * 30;
-            onEmptyTap(day.add(Duration(minutes: snapped)));
+        return DragTarget<_Item>(
+          onWillAcceptWithDetails: (d) => d.data.session,
+          onAcceptWithDetails: (d) {
+            final box = context.findRenderObject() as RenderBox?;
+            if (box == null) return;
+            final local = box.globalToLocal(d.offset);
+            final minutes = (local.dy / _hourHeight * 60).round();
+            final snapped = ((minutes / 15).round() * 15).clamp(
+              0,
+              24 * 60 - 15,
+            );
+            onDrop(d.data, day.add(Duration(minutes: snapped)));
           },
-          child: Stack(
-            children: [
-              // Hour lines and the day's left edge.
-              for (var h = 0; h < 24; h++)
+          builder: (context, candidates, _) => GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (d) {
+              final minutes = (d.localPosition.dy / _hourHeight * 60).floor();
+              final snapped = (minutes ~/ 30) * 30;
+              onEmptyTap(day.add(Duration(minutes: snapped)));
+            },
+            child: Stack(
+              children: [
+                if (candidates.isNotEmpty)
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: scheme.primary.withValues(alpha: 0.06),
+                    ),
+                  ),
+                // Open time, under everything.
+                for (final o in _shaded())
+                  Positioned(
+                    top: _y(o.span.start),
+                    height: _y(o.span.end) - _y(o.span.start),
+                    left: 1,
+                    right: 0,
+                    child: ColoredBox(
+                      color: o.night ? _nightColor(scheme) : _openColor(scheme),
+                    ),
+                  ),
+                // Hour lines and the day's left edge.
+                for (var h = 0; h < 24; h++)
+                  Positioned(
+                    top: h * _hourHeight,
+                    left: 0,
+                    right: 0,
+                    child: Divider(height: 1, color: scheme.outlineVariant),
+                  ),
                 Positioned(
-                  top: h * _hourHeight,
+                  top: 0,
+                  bottom: 0,
                   left: 0,
-                  right: 0,
-                  child: Divider(height: 1, color: scheme.outlineVariant),
+                  child: VerticalDivider(
+                    width: 1,
+                    color: scheme.outlineVariant,
+                  ),
                 ),
-              Positioned(
-                top: 0,
-                bottom: 0,
-                left: 0,
-                child: VerticalDivider(width: 1, color: scheme.outlineVariant),
-              ),
-              for (var i = 0; i < items.length; i++)
-                Builder(
-                  builder: (context) {
-                    final item = items[i];
-                    final top = _y(item.start);
-                    final height = (_y(item.end) - top).clamp(
-                      18.0,
-                      24 * _hourHeight,
-                    );
-                    final colWidth = (width - 4) / layout[i].columns;
-                    final fg = item.session
-                        ? scheme.onPrimaryContainer
-                        : _onColor(item.color);
-                    return Positioned(
-                      top: top + 1,
-                      height: height - 2,
-                      left: 2 + layout[i].column * colWidth,
-                      width: colWidth - 2,
-                      child: Material(
-                        color: item.session
-                            ? scheme.primaryContainer
-                            : item.color,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(4),
-                          side: item.session
-                              ? BorderSide(color: scheme.primary, width: 1.5)
-                              : BorderSide.none,
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: item.onTap,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 2,
-                            ),
-                            child: Text(
-                              height < 34
-                                  ? item.title
-                                  : '${item.title}\n'
-                                        '${formatClock(item.start)} – '
-                                        '${formatClock(item.end)}',
-                              overflow: TextOverflow.fade,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: fg,
-                                fontWeight: item.session
-                                    ? FontWeight.w600
-                                    : null,
+                for (var i = 0; i < items.length; i++)
+                  Builder(
+                    builder: (context) {
+                      final item = items[i];
+                      final top = _y(item.start);
+                      final height = (_y(item.end) - top).clamp(
+                        18.0,
+                        24 * _hourHeight,
+                      );
+                      final colWidth = (width - 4) / layout[i].columns;
+                      final fg = item.session
+                          ? scheme.onPrimaryContainer
+                          : _onColor(item.color);
+                      Widget block({double opacity = 1}) => Opacity(
+                        opacity: opacity,
+                        child: Material(
+                          color: item.session
+                              ? scheme.primaryContainer
+                              : item.color,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(4),
+                            side: item.session
+                                ? BorderSide(color: scheme.primary, width: 1.5)
+                                : BorderSide.none,
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: item.onTap,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 2,
+                              ),
+                              child: Text(
+                                height < 34
+                                    ? item.title
+                                    : '${item.title}\n'
+                                          '${formatClock(item.start)} – '
+                                          '${formatClock(item.end)}',
+                                overflow: TextOverflow.fade,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: fg,
+                                  fontWeight: item.session
+                                      ? FontWeight.w600
+                                      : null,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    );
-                  },
-                ),
-              if (isToday)
-                Positioned(
-                  top: _y(now) - 1,
-                  left: 0,
-                  right: 0,
-                  child: Container(height: 2, color: scheme.error),
-                ),
-            ],
+                      );
+                      final size = Size(colWidth - 2, height - 2);
+                      final feedback = SizedBox.fromSize(
+                        size: size,
+                        child: block(opacity: 0.85),
+                      );
+                      return Positioned(
+                        top: top + 1,
+                        height: size.height,
+                        left: 2 + layout[i].column * colWidth,
+                        width: size.width,
+                        child: !item.session
+                            ? block()
+                            : longPress
+                            ? LongPressDraggable<_Item>(
+                                data: item,
+                                feedback: feedback,
+                                childWhenDragging: block(opacity: 0.3),
+                                child: block(),
+                              )
+                            : Draggable<_Item>(
+                                data: item,
+                                feedback: feedback,
+                                childWhenDragging: block(opacity: 0.3),
+                                child: block(),
+                              ),
+                      );
+                    },
+                  ),
+                if (isToday)
+                  Positioned(
+                    top: _y(now) - 1,
+                    left: 0,
+                    right: 0,
+                    child: Container(height: 2, color: scheme.error),
+                  ),
+              ],
+            ),
           ),
         );
       },

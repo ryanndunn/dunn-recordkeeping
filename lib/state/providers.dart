@@ -43,6 +43,16 @@ final distanceServiceProvider = Provider<DistanceService>((ref) {
   );
 });
 
+/// Measures drives with Google (travel fees, time to leave); null without
+/// an API key.
+final routeMeasurerProvider = Provider<RouteMeasurer?>((ref) {
+  final key = ref.watch(apiKeyProvider);
+  if (key == null) return null;
+  final client = http.Client();
+  ref.onDispose(client.close);
+  return RoutesDistanceService(apiKey: key, client: client);
+});
+
 final addressMatcherProvider = Provider<AddressMatcher>(
   (ref) => const AddressMatcher(),
 );
@@ -272,15 +282,14 @@ class SettingsNotifier extends Notifier<AppSettings> {
   /// Records a newly created spreadsheet. Called from inside a sync, which
   /// uploads it to the other device itself.
   Future<void> setSpreadsheetId(String id) => _save(
-    AppSettings(
-      home: state.home,
-      navApp: state.navApp,
-      ratePerMile: state.ratePerMile,
-      spreadsheetId: id,
-      bookingUrl: state.bookingUrl,
-      changedAt: state.changedAt,
-    ).stamped(SyncedField.spreadsheetId, ref.read(clockProvider)()),
+    state
+        .copyWith(spreadsheetId: id)
+        .stamped(SyncedField.spreadsheetId, ref.read(clockProvider)()),
   );
+
+  /// Session pricing, the sessions calendar and open hours.
+  Future<void> setBusiness(BusinessSettings business) =>
+      _change(SyncedField.business, state.copyWith(business: business));
 
   /// Replaces settings with ones merged from the other device (no re-sync).
   Future<void> replaceFromSync(AppSettings merged) => _save(merged);

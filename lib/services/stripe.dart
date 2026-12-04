@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../models/business_settings.dart';
 import '../models/money.dart';
 import '../models/saved_address.dart';
 import 'client_jobs.dart';
@@ -349,10 +350,15 @@ bool _sameMoney(double? a, double b) => a != null && (a - b).abs() < 0.005;
 }
 
 /// What a session bills, as a payment link's name: "Organizing session ·
-/// 11/20/26 · 3 hours".
+/// 11/20/26 · 3 hours", or a bill for extras' description and date.
 String paymentLinkName(ClientJobEntry s) {
   final d = s.scheduled?.start ?? s.start;
   final date = '${d.month}/${d.day}/${d.year % 100}';
+  final charge = s.charge;
+  if (charge != null) {
+    final c = charge.date;
+    return '${charge.description} · ${c.month}/${c.day}/${c.year % 100}';
+  }
   final t = s.scheduled?.duration ?? s.time;
   if (t == null) return 'Organizing session · $date';
   final h = t.inMinutes / 60;
@@ -383,6 +389,7 @@ ClientJobEntry? pickSession(
   StripePayment payment,
   SavedAddress client,
   List<ClientJobEntry> sessions,
+  BusinessSettings biz,
 ) {
   final open = [
     for (final e in sessions)
@@ -401,7 +408,7 @@ ClientJobEntry? pickSession(
   final sameAmount = [
     for (final e in open)
       if (billingFor(client, e).status != BillingStatus.paid &&
-          _sameMoney(sessionAmount(client, e), payment.net))
+          _sameMoney(sessionAmount(client, e, biz), payment.net))
         e,
   ];
   return sameAmount.length == 1 ? sameAmount.single : null;

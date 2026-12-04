@@ -8,6 +8,7 @@ import '../../state/money_provider.dart'
 import '../../state/providers.dart';
 import '../../widgets/client_dialog.dart';
 import '../../widgets/page_body.dart';
+import '../../widgets/ledger_table.dart' show striped;
 import '../policy_forms/policy_forms_page.dart';
 import 'client_page.dart';
 import 'client_status.dart';
@@ -304,29 +305,34 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                                         onDismissed: (_) => ref
                                             .read(addressesProvider.notifier)
                                             .remove(c.id),
-                                        child: _ClientTile(
-                                          client: c,
-                                          unpaid: unpaid[c.id],
-                                          toBill: toBill[c.id],
-                                          onTap: () => _openClient(context, c),
-                                          onCall: c.phone.isEmpty
-                                              ? null
-                                              : () => openClientLink(
-                                                  context,
-                                                  Uri(
-                                                    scheme: 'tel',
-                                                    path: c.phone,
+                                        child: striped(
+                                          context,
+                                          i,
+                                          _ClientTile(
+                                            client: c,
+                                            unpaid: unpaid[c.id],
+                                            toBill: toBill[c.id],
+                                            onTap: () =>
+                                                _openClient(context, c),
+                                            onCall: c.phone.isEmpty
+                                                ? null
+                                                : () => openClientLink(
+                                                    context,
+                                                    Uri(
+                                                      scheme: 'tel',
+                                                      path: c.phone,
+                                                    ),
                                                   ),
-                                                ),
-                                          onEmail: c.email.isEmpty
-                                              ? null
-                                              : () => openClientLink(
-                                                  context,
-                                                  Uri(
-                                                    scheme: 'mailto',
-                                                    path: c.email,
+                                            onEmail: c.email.isEmpty
+                                                ? null
+                                                : () => openClientLink(
+                                                    context,
+                                                    Uri(
+                                                      scheme: 'mailto',
+                                                      path: c.email,
+                                                    ),
                                                   ),
-                                                ),
+                                          ),
                                         ),
                                       );
                                     },

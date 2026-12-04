@@ -59,9 +59,11 @@ class DesktopGoogleAccountService implements GoogleAccountService {
   @override
   Future<http.Client> grantAccess(String scope) async {
     try {
-      final client = await clientViaUserConsent(_clientId, [
-        scope,
-      ], _openConsent).timeout(const Duration(minutes: 5));
+      final client = await clientViaUserConsent(
+        _clientId,
+        scopesFor(scope),
+        _openConsent,
+      ).timeout(const Duration(minutes: 5));
       await secrets.write(
         _extraName(scope),
         jsonEncode(client.credentials.toJson()),

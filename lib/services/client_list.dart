@@ -47,7 +47,7 @@ bool clientMatches(SavedAddress c, String query) {
 DateTime? nextScheduledJob(SavedAddress c, DateTime now) {
   DateTime? next;
   for (final s in c.scheduled) {
-    if (s.start.isBefore(now)) continue;
+    if (s.undated || s.start.isBefore(now)) continue;
     if (next == null || s.start.isBefore(next)) next = s.start;
   }
   return next;
