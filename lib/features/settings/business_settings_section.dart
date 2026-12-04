@@ -249,8 +249,8 @@ class BusinessSettingsSection extends ConsumerWidget {
   }
 }
 
-/// On the phone: whether reminders come on the minute, with a button to
-/// allow it when they don't.
+/// On the phone: how session alarms ring, a test, and whether they ring
+/// on the minute, with a button to allow it when they don't.
 class _ExactAlarmsTile extends ConsumerStatefulWidget {
   const _ExactAlarmsTile();
 
@@ -278,15 +278,29 @@ class _ExactAlarmsTileState extends ConsumerState<_ExactAlarmsTile> {
     if (exact == null) return const SizedBox.shrink();
     return ListTile(
       leading: Icon(
-        exact ? Icons.notifications_active_outlined : Icons.alarm_off,
+        exact ? Icons.alarm_on_outlined : Icons.alarm_off,
         color: exact ? null : Theme.of(context).colorScheme.error,
       ),
-      title: const Text('Reminders on the minute'),
+      title: const Text('Session alarms'),
       subtitle: Text(
-        exact
-            ? 'Allowed.'
-            : 'Not allowed, so reminders can come a few minutes late. Tap '
-                  'to allow "Alarms & reminders".',
+        'Time to leave and time to wrap up ring with your alarm sound, even '
+        'on silent, until you tap Stop. '
+        '${exact ? 'They ring on the minute.' : 'Not allowed on the minute, so they can ring a few minutes late. Tap to allow "Alarms & reminders".'}',
+      ),
+      trailing: TextButton(
+        onPressed: () async {
+          final waits = await ref.read(sessionAlarmsProvider).test();
+          if (waits && context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Test alarm in 5 seconds. Lock the phone to try it.',
+                ),
+              ),
+            );
+          }
+        },
+        child: const Text('Test'),
       ),
       onTap: exact
           ? null

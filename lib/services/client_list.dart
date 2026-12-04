@@ -43,6 +43,17 @@ bool clientMatches(SavedAddress c, String query) {
   });
 }
 
+/// The client's next booking that isn't over yet (one happening now
+/// included), if any; bookings with no date yet aren't counted.
+ScheduledJob? nextBooking(SavedAddress c, DateTime now) {
+  ScheduledJob? next;
+  for (final s in c.scheduled) {
+    if (s.undated || !(s.end ?? s.start).isAfter(now)) continue;
+    if (next == null || s.start.isBefore(next.start)) next = s;
+  }
+  return next;
+}
+
 /// The next booked job from [now] on, if any.
 DateTime? nextScheduledJob(SavedAddress c, DateTime now) {
   DateTime? next;

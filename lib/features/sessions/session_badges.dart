@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../models/saved_address.dart';
 import '../../services/client_jobs.dart';
+import '../../services/jobs.dart' show formatClock;
 import '../clients/client_page.dart'
     show billingColors, directionsUri, openClientLink;
 
@@ -381,3 +382,37 @@ Future<List<String>?> showStopsDialog(
     );
   },
 );
+
+const _shortWeekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _shortMonths = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+/// "Fri, Dec 5".
+String shortDay(DateTime d) =>
+    '${_shortWeekdays[d.weekday - 1]}, ${_shortMonths[d.month - 1]} ${d.day}';
+
+/// How far off [day] is from [now]: "Today", "Tomorrow", "In 3 days",
+/// or null when it's past.
+String? daysAway(DateTime day, DateTime now) {
+  final d = DateTime(
+    day.year,
+    day.month,
+    day.day,
+  ).difference(DateTime(now.year, now.month, now.day)).inDays;
+  return switch (d) {
+    < 0 => null,
+    0 => 'Today',
+    1 => 'Tomorrow',
+    _ => 'In $d days',
+  };
+}
+
+/// When [b] is, for a label: "Today · 9:00 AM", "Tomorrow · 9:00 AM",
+/// else "Fri, Dec 5 · 9:00 AM".
+String bookingWhen(ScheduledJob b, DateTime now) {
+  final away = daysAway(b.start, now);
+  final day = away == 'Today' || away == 'Tomorrow' ? away! : shortDay(b.start);
+  return '$day · ${formatClock(b.start)}';
+}

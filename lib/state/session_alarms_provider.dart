@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:typed_data' show Int32List, Int64List;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -12,13 +13,38 @@ import 'providers.dart';
 
 final sessionAlarmsProvider = Provider<SessionAlarms>(SessionAlarms.new);
 
-const _channel = AndroidNotificationDetails(
-  'session_reminders',
-  'Session reminders',
-  channelDescription: 'Time to leave for a session, and time to wrap up',
-  importance: Importance.high,
-  priority: Priority.high,
-  category: AndroidNotificationCategory.reminder,
+/// The reminders before alarms rang; removed from the phone.
+const _oldChannelId = 'session_reminders';
+
+/// FLAG_INSISTENT: the sound repeats until the alert is stopped, swiped
+/// away or tapped.
+const _insistent = 4;
+
+/// Time to leave and time to wrap up ring like an alarm: the phone's
+/// alarm sound at alarm volume (so it plays when the ringer is silent or
+/// on vibrate), repeating until stopped.
+final _channel = AndroidNotificationDetails(
+  'session_alarms_v1',
+  'Session alarms',
+  channelDescription:
+      'Rings when it\'s time to leave for a session, and before it\'s over',
+  importance: Importance.max,
+  priority: Priority.max,
+  category: AndroidNotificationCategory.alarm,
+  playSound: true,
+  sound: const UriAndroidNotificationSound(
+    'content://settings/system/alarm_alert',
+  ),
+  audioAttributesUsage: AudioAttributesUsage.alarm,
+  enableVibration: true,
+  vibrationPattern: Int64List.fromList([0, 800, 400, 800, 400, 800]),
+  additionalFlags: Int32List.fromList([_insistent]),
+  visibility: NotificationVisibility.public,
+  // Stops ringing on its own after 10 minutes, if it isn't stopped.
+  timeoutAfter: 10 * 60 * 1000,
+  actions: const [
+    AndroidNotificationAction('stop', 'Stop', cancelNotification: true),
+  ],
 );
 
 /// On the phone: reminders for the coming week's sessions (time to leave,
@@ -63,6 +89,38 @@ class SessionAlarms {
     await _android(await _plugin())?.requestExactAlarmsPermission();
     await reschedule();
   }
+
+  /// Rings a session alarm in 5 seconds (now, if alarms can't be set on
+  /// the minute), to hear what it sounds like. Returns whether it waits.
+  Future<bool> test() async {
+    if (!_supported) return false;
+    final plugin = await _plugin();
+    final android = _android(plugin);
+    await android?.deleteNotificationChannel(channelId: _oldChannelId);
+    const title = 'Time to leave for your session';
+    const body = 'This is a test of the session alarm. Tap Stop to end it.';
+    final details = NotificationDetails(android: _channel);
+    if (!(await android?.canScheduleExactNotifications() ?? false)) {
+      await plugin.show(
+        id: _testId,
+        title: title,
+        body: body,
+        notificationDetails: details,
+      );
+      return false;
+    }
+    await plugin.zonedSchedule(
+      id: _testId,
+      title: title,
+      body: body,
+      scheduledDate: tz.TZDateTime.now(tz.UTC).add(const Duration(seconds: 5)),
+      notificationDetails: details,
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+    );
+    return true;
+  }
+
+  static const _testId = 999999;
 
   Map<String, int> _drives() {
     final raw = _ref.read(localStoreProvider).recordsRaw(_drivesKey);
@@ -136,6 +194,7 @@ class SessionAlarms {
 
     final plugin = await _plugin();
     final android = _android(plugin);
+    await android?.deleteNotificationChannel(channelId: _oldChannelId);
     final exact = await android?.canScheduleExactNotifications() ?? false;
     final before = _scheduled();
     for (final id in before) {
@@ -147,7 +206,7 @@ class SessionAlarms {
         title: a.title,
         body: a.body,
         scheduledDate: tz.TZDateTime.from(a.at.toUtc(), tz.UTC),
-        notificationDetails: const NotificationDetails(android: _channel),
+        notificationDetails: NotificationDetails(android: _channel),
         androidScheduleMode: exact
             ? AndroidScheduleMode.exactAllowWhileIdle
             : AndroidScheduleMode.inexactAllowWhileIdle,

@@ -771,15 +771,25 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
               ),
             ),
           ),
-          Text(
-            [
-              s.undated
-                  ? 'No date yet'
-                  : '${longDay(s.start)}, ${s.start.year}',
-              if (charge != null) 'Extra work',
-            ].join(' · '),
-            style: theme.textTheme.titleMedium,
-          ),
+          if (charge == null && upcoming && booked != null)
+            // A booking ahead: when it is, big and clear.
+            _WhenCard(
+              booked: booked,
+              now: now,
+              onChange: _editing == null
+                  ? () => _begin(_Field.booking, r)
+                  : null,
+            )
+          else
+            Text(
+              [
+                s.undated
+                    ? 'No date yet'
+                    : '${longDay(s.start)}, ${s.start.year}',
+                if (charge != null) 'Extra work',
+              ].join(' · '),
+              style: theme.textTheme.titleMedium,
+            ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -1361,3 +1371,87 @@ bool _sameMinute(DateTime? a, DateTime? b) => a == null || b == null
 void openSessionDetails(BuildContext context, SessionRow row) => Navigator.of(
   context,
 ).push(MaterialPageRoute<void>(builder: (_) => SessionDetailsPage(row: row)));
+
+/// When an upcoming session is booked: the day, the times and how long,
+/// and how soon ("Tomorrow"), with a button to change it.
+class _WhenCard extends StatelessWidget {
+  const _WhenCard({
+    required this.booked,
+    required this.now,
+    required this.onChange,
+  });
+
+  final ScheduledJob booked;
+  final DateTime now;
+
+  /// Edits the day and times; null while something else is being edited.
+  final VoidCallback? onChange;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = progressColors(
+      booked.undated ? SessionProgress.notScheduled : SessionProgress.scheduled,
+      theme.colorScheme,
+    );
+    final end = booked.end;
+    final away = booked.undated ? null : daysAway(booked.start, now);
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      decoration: BoxDecoration(
+        color: colors.bg,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            booked.undated ? Icons.event_busy_outlined : Icons.event_outlined,
+            size: 32,
+            color: colors.fg,
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (away != null)
+                  Text(
+                    away,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: colors.fg,
+                    ),
+                  ),
+                Text(
+                  booked.undated
+                      ? 'No date yet'
+                      : '${longDay(booked.start)}, ${booked.start.year}',
+                  style: theme.textTheme.titleLarge?.copyWith(color: colors.fg),
+                ),
+                Text(
+                  [
+                    end == null
+                        ? formatClock(booked.start)
+                        : '${formatClock(booked.start)} – ${formatClock(end)}',
+                    if (booked.duration case final d? when !d.isNegative)
+                      formatHours(d),
+                    if (booked.undated) 'planned',
+                  ].join(' · '),
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: colors.fg,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (onChange != null)
+            IconButton(
+              icon: Icon(Icons.edit_outlined, color: colors.fg),
+              tooltip: booked.undated ? 'Pick a day' : 'Change day or time',
+              onPressed: onChange,
+            ),
+        ],
+      ),
+    );
+  }
+}

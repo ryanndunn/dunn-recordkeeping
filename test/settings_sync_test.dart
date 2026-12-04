@@ -2364,6 +2364,17 @@ void main() {
       expect(booking.undated, isFalse);
       expect(booking.start, DateTime(2026, 11, 20, 9), reason: 'tomorrow');
       expect(find.text('Scheduled'), findsOneWidget);
+      // When it is, clearly at the top.
+      expect(find.text('Tomorrow'), findsOneWidget);
+      expect(find.text('Friday, November 20, 2026'), findsOneWidget);
+      expect(find.text('9:00 AM – 12:00 PM · 3 h 00 m'), findsOneWidget);
+      expect(find.byTooltip('Change day or time'), findsOneWidget);
+      // And on the clients list.
+      await tab('Clients');
+      expect(find.text('Next session · Tomorrow · 9:00 AM'), findsOneWidget);
+      await tab('Billing');
+      await tester.tap(find.text('Scheduled'));
+      await tester.pumpAndSettle();
 
       // Postpone: Not scheduled again, keeping its times.
       await tester.tap(find.text('Postpone'));
@@ -2373,9 +2384,12 @@ void main() {
       booking = store.loadAddresses().single.scheduled.single;
       expect(booking.undated, isTrue);
       expect(find.text('Not scheduled'), findsOneWidget);
+      expect(find.byTooltip('Pick a day'), findsOneWidget);
 
       // The bottom bar opens Billing's main page, not these details.
       await tab('Clients');
+      expect(find.text('Session not scheduled'), findsOneWidget);
+      expect(find.textContaining('Next session'), findsNothing);
       await tab('Billing');
       expect(find.text('Session details'), findsNothing);
       expect(find.text('Upcoming'), findsOneWidget);

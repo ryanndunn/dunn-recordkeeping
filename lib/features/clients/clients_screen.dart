@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../models/saved_address.dart';
 import '../../services/client_list.dart';
+import '../../services/client_jobs.dart' show SessionProgress;
+import '../../services/jobs.dart' show formatClock;
 import '../../state/money_provider.dart'
     show toBillProvider, unpaidBillsProvider;
 import '../../state/providers.dart';
@@ -12,6 +14,7 @@ import '../../widgets/ledger_table.dart' show striped;
 import '../policy_forms/policy_forms_page.dart';
 import 'client_page.dart';
 import 'client_status.dart';
+import '../sessions/session_badges.dart';
 import '../../widgets/refresh_all_button.dart';
 
 /// The client list, and the app's first screen. Tap a client to open their
@@ -92,6 +95,7 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
     final all = ref.watch(addressesProvider);
     final unpaid = ref.watch(unpaidBillsProvider);
     final toBill = ref.watch(toBillProvider);
+    final now = ref.read(clockProvider)();
     final query = _search.text;
     // Counts follow the search, so each chip says how many match.
     final found = [
@@ -109,7 +113,7 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
             c,
       ],
       _sort,
-      ref.read(clockProvider)(),
+      now,
     );
 
     return Scaffold(
@@ -312,6 +316,7 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                                             client: c,
                                             unpaid: unpaid[c.id],
                                             toBill: toBill[c.id],
+                                            now: now,
                                             onTap: () =>
                                                 _openClient(context, c),
                                             onCall: c.phone.isEmpty
@@ -355,11 +360,15 @@ class _ClientTile extends StatelessWidget {
     required this.onTap,
     required this.onCall,
     required this.onEmail,
+    required this.now,
     this.unpaid,
     this.toBill,
   });
 
   final SavedAddress client;
+
+  /// For the next session's label.
+  final DateTime now;
 
   /// Bills sent and not paid yet, if any.
   final ({int count, double total})? unpaid;
@@ -381,6 +390,8 @@ class _ClientTile extends StatelessWidget {
       c.phone,
       c.email,
     ].where((s) => s.isNotEmpty).join(' · ');
+    final next = nextBooking(c, now);
+    final undated = c.scheduled.where((s) => s.undated).length;
     return ListTile(
       onTap: onTap,
       leading: c.isVerified
@@ -393,7 +404,11 @@ class _ClientTile extends StatelessWidget {
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (!c.isActive || unpaid != null || toBill != null)
+          if (!c.isActive ||
+              unpaid != null ||
+              toBill != null ||
+              next != null ||
+              undated > 0)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 2),
               child: Wrap(
@@ -401,6 +416,31 @@ class _ClientTile extends StatelessWidget {
                 runSpacing: 4,
                 children: [
                   if (!c.isActive) ClientStatusBadge(client: c),
+                  // Their next session, or one waiting for a day.
+                  if (next != null)
+                    StatusPill(
+                      label: next.start.isAfter(now)
+                          ? 'Next session · ${bookingWhen(next, now)}'
+                          : 'Session now · until ${formatClock(next.end!)}',
+                      icon: Icons.event_available_outlined,
+                      colors: progressColors(
+                        next.start.isAfter(now)
+                            ? SessionProgress.scheduled
+                            : SessionProgress.inProgress,
+                        scheme,
+                      ),
+                    ),
+                  if (undated > 0)
+                    StatusPill(
+                      label: undated == 1
+                          ? 'Session not scheduled'
+                          : '$undated sessions not scheduled',
+                      icon: progressIcon(SessionProgress.notScheduled),
+                      colors: progressColors(
+                        SessionProgress.notScheduled,
+                        scheme,
+                      ),
+                    ),
                   if (toBill case final t?)
                     _BillBadge(
                       t,

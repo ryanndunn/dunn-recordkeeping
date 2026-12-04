@@ -9,7 +9,8 @@ import 'package:mileage_log/models/job.dart';
 import 'package:mileage_log/models/place.dart';
 import 'package:mileage_log/models/saved_address.dart';
 import 'package:mileage_log/services/client_jobs.dart';
-import 'package:mileage_log/services/client_list.dart' show nextScheduledJob;
+import 'package:mileage_log/services/client_list.dart'
+    show nextBooking, nextScheduledJob;
 import 'package:mileage_log/services/consultations.dart';
 import 'package:mileage_log/services/google_calendar.dart';
 import 'package:mileage_log/services/ledger.dart';
@@ -766,6 +767,39 @@ void main() {
       );
       expect(sessionPlaces(client, home).single.address, client.address);
     });
+  });
+
+  test('how soon a session is, and the next one not over yet', () {
+    final now = DateTime(2026, 12, 4, 10);
+    expect(daysAway(DateTime(2026, 12, 4, 18), now), 'Today');
+    expect(daysAway(DateTime(2026, 12, 5, 8), now), 'Tomorrow');
+    expect(daysAway(DateTime(2026, 12, 8), now), 'In 4 days');
+    expect(daysAway(DateTime(2026, 12, 3), now), isNull);
+    expect(shortDay(DateTime(2026, 12, 8)), 'Tue, Dec 8');
+    final later = ScheduledJob(id: 'l', start: DateTime(2026, 12, 8, 13));
+    expect(bookingWhen(later, now), 'Tue, Dec 8 · 1:00 PM');
+    final c = SavedAddress(
+      id: 'c',
+      name: 'Pat',
+      address: '1 Elm St',
+      scheduled: [
+        ScheduledJob(id: 'u', start: DateTime(2026, 12, 4, 9), undated: true),
+        ScheduledJob(
+          id: 'past',
+          start: DateTime(2026, 12, 3, 9),
+          end: DateTime(2026, 12, 3, 12),
+        ),
+        later,
+        ScheduledJob(
+          id: 'now',
+          start: DateTime(2026, 12, 4, 9),
+          end: DateTime(2026, 12, 4, 12),
+        ),
+      ],
+    );
+    expect(nextBooking(c, now)?.id, 'now', reason: 'happening now');
+    expect(nextBooking(c, DateTime(2026, 12, 4, 13))?.id, 'l');
+    expect(nextBooking(c, DateTime(2026, 12, 9)), isNull);
   });
 
   test('a table with no amount column sorts its last column as text', () {

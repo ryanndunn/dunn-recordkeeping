@@ -66,6 +66,9 @@
              reminders set ahead (kept across restarts and app updates). -->
         <receiver android:exported="false"
                   android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/>
+        <!-- The Stop button on session alarms. -->
+        <receiver android:exported="false"
+                  android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver"/>
         <receiver android:exported="false"
                   android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
             <intent-filter>
