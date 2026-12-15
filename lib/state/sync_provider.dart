@@ -258,14 +258,29 @@ class SyncNotifier extends Notifier<SyncState> {
     }
     final store = ref.read(localStoreProvider);
     final email = session.email;
-    // Signed out and back in with a different account: don't write to the
-    // old account's spreadsheet (it can't open it). Keep the data; it
-    // moves to the new account.
+    // A different account than the one this device's records belong to:
+    // don't quietly move them into it (test records would end up in the
+    // business account). Switch account asks whether to start fresh or
+    // bring them, and clears the old account first, so it never gets here.
     final previous = store.dataAccount;
     if (email != null &&
         previous != null &&
         previous.toLowerCase() != email.toLowerCase()) {
-      await _forgetAccount(keepData: true);
+      _session = null;
+      _remote = null;
+      try {
+        await _account?.signOut();
+      } catch (_) {
+        // Not connected either way.
+      }
+      state = SyncState(
+        SyncPhase.error,
+        message:
+            'This device has records from $previous. To use $email '
+            'instead, tap Switch account and choose whether to start '
+            'fresh or bring them along.',
+      );
+      return;
     }
     if (email != null) await store.setDataAccount(email);
     await store.setGoogleEmail(email);

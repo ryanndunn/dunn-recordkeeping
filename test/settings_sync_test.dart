@@ -1707,18 +1707,29 @@ void main() {
       expect(t.phone.read(settingsProvider).spreadsheetId, isNull);
     });
 
-    test('signing in to another account after a plain sign-out moves to a '
-        'new spreadsheet, keeping the data', () async {
+    test('signing in to another account without Switch account is refused, '
+        'so no test records reach it', () async {
       final t = await testPhone();
       await t.phone.read(syncProvider.notifier).signOut();
       t.account.email = 'business@example.com';
       await t.phone.read(syncProvider.notifier).signIn();
 
       final p = t.phone;
-      expect(p.read(settingsProvider).spreadsheetId, 'sheet-2');
-      expect(p.read(syncProvider).phase, SyncPhase.ready);
+      final s = p.read(syncProvider);
+      expect(s.phase, SyncPhase.error);
+      expect(s.signedIn, isFalse);
+      expect(s.message, contains('Switch account'));
+      expect(t.account.signedIn, isFalse);
+      // Nothing was written to the business account, and the device's
+      // records are left as they were.
+      expect(t.remotes['business@example.com']?.stored, isNull);
+      expect(p.read(settingsProvider).spreadsheetId, 'sheet-1');
       expect(p.read(addressesProvider), hasLength(1));
-      expect(t.sheet.sheets['sheet-2'], hasLength(1));
+
+      // Switch account then works.
+      await p.read(syncProvider.notifier).switchAccount(keepData: false);
+      expect(p.read(syncProvider).email, 'business@example.com');
+      expect(p.read(addressesProvider), isEmpty);
     });
 
     test('signing back in to the same account keeps its spreadsheet', () async {
