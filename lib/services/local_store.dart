@@ -22,6 +22,7 @@ class LocalStore {
   static const _distanceCacheKey = 'distance_cache_v1';
   static const _pendingDeletesKey = 'pending_sheet_deletes_v1';
   static const _autoTripsKey = 'auto_trips_enabled_v1';
+  static const _alarmsOffKey = 'session_alarms_off_v1';
   static const _googleEmailKey = 'google_account_email_v1';
   static const _clientDeletionsKey = 'client_deletions_v1';
   // Bump the version when restyleRequests changes, so it runs again.
@@ -39,6 +40,14 @@ class LocalStore {
 
   Future<void> setAutoTripsEnabled(bool on) =>
       _prefs.setBool(_autoTripsKey, on);
+
+  /// Whether this phone rings for sessions (time to leave, wrap up). Each
+  /// phone decides for itself: only the one that goes to sessions needs
+  /// them. Kept when switching Google account.
+  bool get sessionAlarmsOn => !(_prefs.getBool(_alarmsOffKey) ?? false);
+
+  Future<void> setSessionAlarmsOn(bool on) =>
+      _prefs.setBool(_alarmsOffKey, !on);
 
   /// Signed-in Google account, so background uploads use the right one.
   String? get googleEmail => _prefs.getString(_googleEmailKey);

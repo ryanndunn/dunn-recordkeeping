@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../services/jobs.dart';
 import '../../state/providers.dart';
@@ -15,6 +14,7 @@ import 'tracking_activity_page.dart';
 import '../import/import_page.dart';
 import '../../background/job_watcher.dart'
     show openTrackingNotificationSettings;
+import '../../services/open_link.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -320,6 +320,32 @@ class _GoogleAccountSection extends ConsumerWidget {
       return 'Synced at ${TimeOfDay.fromDateTime(at).format(context)}';
     }
 
+    // Asks whether to start fresh or bring this device's data, then signs
+    // in to the account picked.
+    Future<void> switchAccount() async {
+      final keepData = await showDialog<bool>(
+        context: context,
+        builder: (_) => _SwitchAccountDialog(email: sync.email),
+      );
+      if (keepData == null) return;
+      await notifier.switchAccount(keepData: keepData);
+    }
+
+    // This device has data from an account: signing in to another one
+    // from here should ask what to do with it (Switch account), not just
+    // carry it over.
+    final hasData = ref.read(localStoreProvider).dataAccount != null;
+    final switchButton = Padding(
+      padding: const EdgeInsets.fromLTRB(64, 0, 8, 4),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton(
+          onPressed: switchAccount,
+          child: const Text('Switch account'),
+        ),
+      ),
+    );
+
     switch (sync.phase) {
       case SyncPhase.unavailable:
         return const ListTile(
@@ -351,6 +377,7 @@ class _GoogleAccountSection extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
                 child: Text(sync.message!),
               ),
+            if (hasData) switchButton,
           ],
         );
       case SyncPhase.working:
@@ -366,25 +393,35 @@ class _GoogleAccountSection extends ConsumerWidget {
       case SyncPhase.error:
         final failed = sync.phase == SyncPhase.error;
         if (sync.expired) {
-          return ListTile(
-            leading: Icon(Icons.sync_problem, color: scheme.error),
-            title: Text(sync.email ?? 'Google account'),
-            subtitle: Text(sync.message ?? ''),
-            trailing: FilledButton(
-              onPressed: notifier.signIn,
-              child: const Text('Sign in again'),
-            ),
+          return Column(
+            children: [
+              ListTile(
+                leading: Icon(Icons.sync_problem, color: scheme.error),
+                title: Text(sync.email ?? 'Google account'),
+                subtitle: Text(sync.message ?? ''),
+                trailing: FilledButton(
+                  onPressed: notifier.signIn,
+                  child: const Text('Sign in again'),
+                ),
+              ),
+              if (hasData) switchButton,
+            ],
           );
         }
         if (!sync.signedIn && failed) {
-          return ListTile(
-            leading: Icon(Icons.error_outline, color: scheme.error),
-            title: const Text('Sign-in didn\'t work'),
-            subtitle: Text(sync.message ?? ''),
-            trailing: FilledButton(
-              onPressed: notifier.signIn,
-              child: const Text('Try again'),
-            ),
+          return Column(
+            children: [
+              ListTile(
+                leading: Icon(Icons.error_outline, color: scheme.error),
+                title: const Text('Sign-in didn\'t work'),
+                subtitle: Text(sync.message ?? ''),
+                trailing: FilledButton(
+                  onPressed: notifier.signIn,
+                  child: const Text('Try again'),
+                ),
+              ),
+              if (hasData) switchButton,
+            ],
           );
         }
         return Column(
@@ -410,7 +447,7 @@ class _GoogleAccountSection extends ConsumerWidget {
                     TextButton.icon(
                       icon: const Icon(Icons.table_chart_outlined),
                       label: const Text('Open business records'),
-                      onPressed: () => launchUrl(
+                      onPressed: () => openLink(
                         Uri.parse(
                           'https://docs.google.com/spreadsheets/d/$spreadsheetId',
                         ),
@@ -418,14 +455,7 @@ class _GoogleAccountSection extends ConsumerWidget {
                     ),
                   const Spacer(),
                   TextButton(
-                    onPressed: () async {
-                      final keepData = await showDialog<bool>(
-                        context: context,
-                        builder: (_) => _SwitchAccountDialog(email: sync.email),
-                      );
-                      if (keepData == null) return;
-                      await notifier.switchAccount(keepData: keepData);
-                    },
+                    onPressed: switchAccount,
                     child: const Text('Switch account'),
                   ),
                   TextButton(
@@ -617,7 +647,7 @@ class _RecordsSection extends ConsumerWidget {
         tooltip: 'Open the spreadsheet',
         icon: const Icon(Icons.open_in_new),
         onPressed: () =>
-            launchUrl(Uri.parse('https://docs.google.com/spreadsheets/d/$id')),
+            openLink(Uri.parse('https://docs.google.com/spreadsheets/d/$id')),
       ),
     );
   }

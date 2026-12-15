@@ -3,10 +3,10 @@ import 'dart:convert';
 
 import 'package:googleapis_auth/auth_io.dart';
 import 'package:http/http.dart' as http;
-import 'package:url_launcher/url_launcher.dart';
 
 import 'google_account.dart';
 import 'secret_store.dart';
+import 'open_link.dart';
 
 /// macOS: signs in through the web browser (Google's installed-app flow
 /// with a localhost redirect and PKCE), then keeps the refreshable sign-in
@@ -94,7 +94,7 @@ class DesktopGoogleAccountService implements GoogleAccountService {
   /// handing back a refresh token, even for an account used before.
   static void _openConsent(String url) {
     final uri = Uri.parse(url);
-    launchUrl(
+    openLink(
       uri.replace(
         queryParameters: {
           ...uri.queryParameters,

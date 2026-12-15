@@ -3,6 +3,8 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'open_link.dart';
+
 /// Google Calendar's appointment schedules, where consultation
 /// availability is edited.
 final availabilityEditorUri = Uri.parse(
@@ -15,7 +17,7 @@ final availabilityEditorUri = Uri.parse(
 /// False if nothing could open it.
 Future<bool> openAvailabilityEditor() async {
   try {
-    return await launchUrl(
+    return await openLink(
       availabilityEditorUri,
       mode: !kIsWeb && Platform.isAndroid
           ? LaunchMode.inAppBrowserView

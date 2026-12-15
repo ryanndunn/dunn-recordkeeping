@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mileage_log/services/local_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mileage_log/features/payments/send_bill_dialog.dart';
 import 'package:mileage_log/features/sessions/session_badges.dart';
 import 'package:mileage_log/features/settings/business_settings_section.dart';
@@ -378,6 +380,15 @@ void main() {
     expect(again.sessionsCalendarId, 'cal');
     expect(again.openHours, const {DateTime.saturday: OpenHours(600, 840)});
     expect(BusinessSettings.fromJson(const {}).nightFrom, 17 * 60);
+    final from = BusinessSettings(stripeFrom: DateTime(2026, 12, 21));
+    expect(
+      BusinessSettings.fromJson(
+        jsonDecode(jsonEncode(from.toJson())) as Map<String, dynamic>,
+      ).stripeFrom,
+      DateTime(2026, 12, 21),
+    );
+    expect(BusinessSettings.fromJson(const {}).stripeFrom, isNull);
+    expect(from.copyWith(clearStripeFrom: true).stripeFrom, isNull);
     expect(describeOpenHours(biz.openHours), 'Mon–Fri 9:00 AM – 5:00 PM');
   });
 
@@ -800,6 +811,19 @@ void main() {
     expect(nextBooking(c, now)?.id, 'now', reason: 'happening now');
     expect(nextBooking(c, DateTime(2026, 12, 4, 13))?.id, 'l');
     expect(nextBooking(c, DateTime(2026, 12, 9)), isNull);
+  });
+
+  test('session alarms are on unless turned off on this phone, and stay '
+      'off when switching Google account', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = LocalStore(await SharedPreferences.getInstance());
+    expect(store.sessionAlarmsOn, isTrue);
+    await store.setSessionAlarmsOn(false);
+    expect(store.sessionAlarmsOn, isFalse);
+    await store.forgetAccount(keepData: false);
+    expect(store.sessionAlarmsOn, isFalse);
+    await store.setSessionAlarmsOn(true);
+    expect(store.sessionAlarmsOn, isTrue);
   });
 
   test('a table with no amount column sorts its last column as text', () {

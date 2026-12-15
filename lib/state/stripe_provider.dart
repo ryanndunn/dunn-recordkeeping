@@ -58,10 +58,14 @@ class StripeState {
     this.checkedAt,
     this.checking = false,
     this.error,
+    this.since,
   });
 
-  /// Paid checkouts since the start of last year, newest first.
+  /// Paid checkouts since [since], newest first.
   final List<StripePayment> payments;
+
+  /// The day they were read from, so a new start date reads them again.
+  final DateTime? since;
 
   /// When Stripe was last read.
   final DateTime? checkedAt;
@@ -79,6 +83,7 @@ class StripeState {
     checkedAt: checkedAt ?? this.checkedAt,
     checking: checking ?? this.checking,
     error: clearError ? null : (error ?? this.error),
+    since: since,
   );
 }
 
@@ -100,17 +105,48 @@ class StripeNotifier extends Notifier<StripeState> {
     final raw = ref.read(localStoreProvider).stripePaymentsRaw;
     if (raw == null) return const StripeState();
     final json = jsonDecode(raw) as Map<String, dynamic>;
+    final since = DateTime.tryParse(json['since'] as String? ?? '');
+    final from = this.since();
     return StripeState(
       payments: [
         for (final p in json['payments'] as List)
-          StripePayment.fromJson(p as Map<String, dynamic>),
+          if (StripePayment.fromJson(p as Map<String, dynamic>)
+              case final payment when !payment.at.isBefore(from))
+            payment,
       ],
       checkedAt: DateTime.tryParse(json['checkedAt'] as String? ?? ''),
+      since: since,
     );
   }
 
-  /// From January 1 of last year (this year's and last year's taxes).
-  DateTime _since() => DateTime(ref.read(clockProvider)().year - 1);
+  /// The day payments are read from: as set in Settings, else January 1
+  /// of last year (this year's and last year's taxes).
+  DateTime since() =>
+      ref.read(settingsProvider).business.stripeFrom ??
+      DateTime(ref.read(clockProvider)().year - 1);
+
+  /// Reads payments from [day] on (null: from January 1 of last year),
+  /// here and, through sync, on the other devices.
+  Future<void> setSince(DateTime? day) async {
+    final settings = ref.read(settingsProvider.notifier);
+    final biz = ref.read(settingsProvider).business;
+    await settings.setBusiness(
+      day == null
+          ? biz.copyWith(clearStripeFrom: true)
+          : biz.copyWith(stripeFrom: DateTime(day.year, day.month, day.day)),
+    );
+    // Payments from before it go now; the rest are read again.
+    final from = since();
+    state = StripeState(
+      payments: [
+        for (final p in state.payments)
+          if (!p.at.isBefore(from)) p,
+      ],
+      checkedAt: state.checkedAt,
+      since: state.since,
+    );
+    await refresh(force: true);
+  }
 
   /// Tries [key]; if Stripe accepts it, keeps it (and syncs it) and loads
   /// the payments. Returns what went wrong, or null.
@@ -123,11 +159,12 @@ class StripeNotifier extends Notifier<StripeState> {
     }
     state = state.copyWith(checking: true, clearError: true);
     try {
+      final from = since();
       final payments = await ref
           .read(stripeSourceFactoryProvider)(trimmed)
-          .paymentsSince(_since());
+          .paymentsSince(from);
       await ref.read(stripeKeyProvider.notifier).set(trimmed);
-      await _keep(payments);
+      await _keep(payments, from);
       return null;
     } on StripeException catch (e) {
       state = state.copyWith(checking: false);
@@ -182,6 +219,9 @@ class StripeNotifier extends Notifier<StripeState> {
     final last = state.checkedAt;
     final now = ref.read(clockProvider)();
     if (state.checking) return;
+    final from = since();
+    // A new start date (here or from another device): read again now.
+    if (state.since != from) force = true;
     if (!force && last != null && now.difference(last) < refreshEvery) {
       return;
     }
@@ -189,8 +229,8 @@ class StripeNotifier extends Notifier<StripeState> {
     try {
       final payments = await ref
           .read(stripeSourceFactoryProvider)(key)
-          .paymentsSince(_since());
-      await _keep(payments);
+          .paymentsSince(from);
+      await _keep(payments, from);
     } on StripeException catch (e) {
       state = state.copyWith(
         checking: false,
@@ -201,14 +241,15 @@ class StripeNotifier extends Notifier<StripeState> {
     }
   }
 
-  Future<void> _keep(List<StripePayment> payments) async {
+  Future<void> _keep(List<StripePayment> payments, DateTime since) async {
     final at = ref.read(clockProvider)();
-    state = StripeState(payments: payments, checkedAt: at);
+    state = StripeState(payments: payments, checkedAt: at, since: since);
     await ref
         .read(localStoreProvider)
         .setStripePaymentsRaw(
           jsonEncode({
             'checkedAt': at.toIso8601String(),
+            'since': since.toIso8601String(),
             'payments': [for (final p in payments) p.toJson()],
           }),
         );

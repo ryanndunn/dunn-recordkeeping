@@ -276,38 +276,62 @@ class _ExactAlarmsTileState extends ConsumerState<_ExactAlarmsTile> {
   Widget build(BuildContext context) {
     final exact = _exact;
     if (exact == null) return const SizedBox.shrink();
-    return ListTile(
-      leading: Icon(
-        exact ? Icons.alarm_on_outlined : Icons.alarm_off,
-        color: exact ? null : Theme.of(context).colorScheme.error,
-      ),
-      title: const Text('Session alarms'),
-      subtitle: Text(
-        'Time to leave and time to wrap up ring with your alarm sound, even '
-        'on silent, until you tap Stop. '
-        '${exact ? 'They ring on the minute.' : 'Not allowed on the minute, so they can ring a few minutes late. Tap to allow "Alarms & reminders".'}',
-      ),
-      trailing: TextButton(
-        onPressed: () async {
-          final waits = await ref.read(sessionAlarmsProvider).test();
-          if (waits && context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Test alarm in 5 seconds. Lock the phone to try it.',
-                ),
-              ),
-            );
-          }
-        },
-        child: const Text('Test'),
-      ),
-      onTap: exact
-          ? null
-          : () async {
-              await ref.read(sessionAlarmsProvider).askExact();
-              await _check();
-            },
+    final alarms = ref.read(sessionAlarmsProvider);
+    final on = alarms.enabled;
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          key: const Key('sessionAlarmsOn'),
+          secondary: Icon(on ? Icons.alarm_on_outlined : Icons.alarm_off),
+          title: const Text('Session alarms on this phone'),
+          subtitle: Text(
+            on
+                ? 'Time to leave and time to wrap up ring with your alarm '
+                      'sound, even on silent, until you tap Stop.'
+                : 'Off on this phone. Turn on for the phone that goes to '
+                      'sessions; other phones aren\'t changed.',
+          ),
+          value: on,
+          onChanged: (v) async {
+            await alarms.setEnabled(v);
+            if (mounted) setState(() {});
+          },
+        ),
+        if (on)
+          ListTile(
+            contentPadding: const EdgeInsets.only(left: 72, right: 16),
+            title: Text(
+              exact
+                  ? 'They ring on the minute.'
+                  : 'Not allowed on the minute, so they can ring a few '
+                        'minutes late. Tap to allow "Alarms & reminders".',
+              style: exact ? null : TextStyle(color: scheme.error),
+            ),
+            trailing: TextButton(
+              onPressed: () async {
+                final waits = await alarms.test();
+                if (waits && context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Test alarm in 5 seconds. Lock the phone to try it.',
+                      ),
+                    ),
+                  );
+                }
+              },
+              child: const Text('Test'),
+            ),
+            onTap: exact
+                ? null
+                : () async {
+                    await alarms.askExact();
+                    await _check();
+                  },
+          ),
+      ],
     );
   }
 }

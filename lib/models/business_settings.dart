@@ -32,6 +32,7 @@ class BusinessSettings {
     this.openHours = defaultOpenHours,
     this.leaveBufferMinutes = 10,
     this.wrapUpMinutes = 15,
+    this.stripeFrom,
   });
 
   static const defaultTravelFrom = 'Parkville, MD';
@@ -73,6 +74,11 @@ class BusinessSettings {
   /// How long before a session ends the phone says to wrap up.
   final int wrapUpMinutes;
 
+  /// The day Stripe payments are read from (a date, no time). Null: from
+  /// January 1 of last year. Set when the app starts being used, so
+  /// payments from before then don't wait for sessions that aren't in it.
+  final DateTime? stripeFrom;
+
   BusinessSettings copyWith({
     bool? surchargeOn,
     double? surchargePerHour,
@@ -85,6 +91,8 @@ class BusinessSettings {
     Map<int, OpenHours>? openHours,
     int? leaveBufferMinutes,
     int? wrapUpMinutes,
+    DateTime? stripeFrom,
+    bool clearStripeFrom = false,
   }) => BusinessSettings(
     surchargeOn: surchargeOn ?? this.surchargeOn,
     surchargePerHour: surchargePerHour ?? this.surchargePerHour,
@@ -98,6 +106,7 @@ class BusinessSettings {
     openHours: openHours ?? this.openHours,
     leaveBufferMinutes: leaveBufferMinutes ?? this.leaveBufferMinutes,
     wrapUpMinutes: wrapUpMinutes ?? this.wrapUpMinutes,
+    stripeFrom: clearStripeFrom ? null : (stripeFrom ?? this.stripeFrom),
   );
 
   Map<String, dynamic> toJson() => {
@@ -113,6 +122,11 @@ class BusinessSettings {
     },
     'leaveBufferMinutes': leaveBufferMinutes,
     'wrapUpMinutes': wrapUpMinutes,
+    if (stripeFrom case final d?)
+      'stripeFrom':
+          '${d.year.toString().padLeft(4, '0')}-'
+          '${d.month.toString().padLeft(2, '0')}-'
+          '${d.day.toString().padLeft(2, '0')}',
   };
 
   factory BusinessSettings.fromJson(Map<String, dynamic> json) {
@@ -139,6 +153,7 @@ class BusinessSettings {
           (json['leaveBufferMinutes'] as num?)?.toInt() ?? d.leaveBufferMinutes,
       wrapUpMinutes:
           (json['wrapUpMinutes'] as num?)?.toInt() ?? d.wrapUpMinutes,
+      stripeFrom: DateTime.tryParse(json['stripeFrom'] as String? ?? ''),
     );
   }
 }

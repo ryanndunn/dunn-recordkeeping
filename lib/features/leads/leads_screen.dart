@@ -17,6 +17,7 @@ import '../../widgets/page_body.dart';
 import '../clients/client_page.dart';
 import '../clients/client_status.dart';
 import '../../widgets/refresh_all_button.dart';
+import '../../services/open_link.dart';
 
 const _uuid = Uuid();
 
@@ -251,7 +252,7 @@ class _Setup extends StatelessWidget {
             ),
             if (spreadsheetId != null)
               OutlinedButton.icon(
-                onPressed: () => launchUrl(
+                onPressed: () => openLink(
                   Uri.https(
                     'docs.google.com',
                     '/spreadsheets/d/$spreadsheetId',

@@ -119,6 +119,11 @@ class MemoryLocalStore implements LocalStore {
   bool get autoTripsEnabled => _autoTrips;
   @override
   Future<void> setAutoTripsEnabled(bool on) async => _autoTrips = on;
+  bool _alarmsOn = true;
+  @override
+  bool get sessionAlarmsOn => _alarmsOn;
+  @override
+  Future<void> setSessionAlarmsOn(bool on) async => _alarmsOn = on;
   @override
   String? get googleEmail => _email;
   @override
@@ -803,6 +808,55 @@ void main() {
 
       expect(find.text('business@example.com'), findsOneWidget);
       expect(store.loadAddresses(), isEmpty);
+    });
+
+    testWidgets('Settings: when the old sign-in no longer works (new '
+        'sign-in IDs), Switch account can still start fresh', (tester) async {
+      // Signed in to the test account before; that sign-in can't be
+      // restored now.
+      final account = FakeAccount()..email = 'business@example.com';
+      final store = MemoryLocalStore();
+      await store.saveAddresses([
+        const SavedAddress(
+          id: 'c1',
+          name: 'Pretend Client',
+          address: '2 Main St',
+        ),
+      ]);
+      await store.setDataAccount('test@example.com');
+      await store.setGoogleEmail('test@example.com');
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localStoreProvider.overrideWithValue(store),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            googleAccountServiceProvider.overrideWithValue(account),
+            settingsRemoteFactoryProvider.overrideWithValue(
+              (_) => FakeRemote(),
+            ),
+            mileageSheetFactoryProvider.overrideWithValue((_) => FakeSheet()),
+            placesServiceProvider.overrideWithValue(null),
+            distanceServiceProvider.overrideWithValue(
+              const DemoDistanceService(),
+            ),
+          ],
+          child: const MileageApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign in again'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Switch account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start fresh'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Erase and switch'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('business@example.com'), findsOneWidget);
+      expect(store.loadAddresses(), isEmpty);
+      expect(store.dataAccount, 'business@example.com');
     });
 
     test('signing out stops syncing', () async {
@@ -1678,6 +1732,65 @@ void main() {
 
   group('Stripe', () {
     const clinic = Place(label: 'Clinic', address: '2 Main St', placeId: 'c');
+
+    test('Stripe is read from the start date, on every device', () async {
+      var t = DateTime(2026, 12, 15, 9);
+      DateTime clock() => t;
+      final remote = FakeRemote();
+      StripePayment paid(String id, DateTime at) => StripePayment(
+        id: id,
+        at: at,
+        amount: 100,
+        fee: 3,
+        email: 'old@example.com',
+        name: 'Old Client',
+      );
+      final stripe = FakeStripe()
+        ..payments.addAll([
+          paid('cs_2025', DateTime(2025, 6, 1, 10)),
+          paid('cs_nov', DateTime(2026, 11, 2, 10)),
+          paid('cs_trial', DateTime(2026, 12, 21, 10)),
+        ]);
+      final mac = await device(remote, clock: clock, stripe: stripe);
+      final phone = await device(remote, clock: clock, stripe: stripe);
+      await mac.read(syncProvider.notifier).signIn();
+      await phone.read(syncProvider.notifier).signIn();
+      List<String> ids(ProviderContainer c) => [
+        for (final p in c.read(stripeProvider).payments) p.id,
+      ];
+
+      // Unset: from January 1 of last year.
+      expect(mac.read(stripeProvider.notifier).since(), DateTime(2025));
+      expect(
+        await mac.read(stripeProvider.notifier).connect('rk_live_x'),
+        isNull,
+      );
+      expect(ids(mac), containsAll(['cs_2025', 'cs_nov', 'cs_trial']));
+
+      // Set to the trial's first day: older payments go, here at once.
+      await mac
+          .read(stripeProvider.notifier)
+          .setSince(DateTime(2026, 12, 21, 15, 30));
+      expect(
+        mac.read(settingsProvider).business.stripeFrom,
+        DateTime(2026, 12, 21),
+      );
+      expect(ids(mac), ['cs_trial']);
+      expect(mac.read(unmatchedStripeProvider).map((p) => p.id), ['cs_trial']);
+
+      // The phone gets the key and the date, and reads from it.
+      await mac.read(syncProvider.notifier).syncNow();
+      await phone.read(syncProvider.notifier).syncNow();
+      expect(
+        phone.read(stripeProvider.notifier).since(),
+        DateTime(2026, 12, 21),
+      );
+      expect(ids(phone), ['cs_trial']);
+
+      // Back to the default: read again from January 1 of last year.
+      await mac.read(stripeProvider.notifier).setSince(null);
+      expect(ids(mac), containsAll(['cs_2025', 'cs_nov', 'cs_trial']));
+    });
 
     test('payments are matched to sessions, counted once, and reach the '
         'other device and the spreadsheet', () async {

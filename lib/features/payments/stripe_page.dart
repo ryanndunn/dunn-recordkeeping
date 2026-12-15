@@ -351,21 +351,27 @@ class StripeSettings extends ConsumerWidget {
     final unmatched = ref.watch(unmatchedStripeProvider).length;
     final scheme = Theme.of(context).colorScheme;
     if (key == null) {
-      return ListTile(
-        leading: const Icon(Icons.credit_card),
-        title: const Text('Connect Stripe'),
-        subtitle: const Text(
-          'Reads payments from your payment links, marks the session each '
-          'one paid for, and records Stripe\'s fees as expenses. Read only.',
-        ),
-        isThreeLine: true,
-        trailing: FilledButton(
-          onPressed: () => showDialog<void>(
-            context: context,
-            builder: (_) => const _ConnectStripeDialog(),
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.credit_card),
+            title: const Text('Connect Stripe'),
+            subtitle: const Text(
+              'Reads payments from your payment links, marks the session each '
+              'one paid for, and records Stripe\'s fees as expenses. Read only.',
+            ),
+            isThreeLine: true,
+            trailing: FilledButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => const _ConnectStripeDialog(),
+              ),
+              child: const Text('Connect'),
+            ),
           ),
-          child: const Text('Connect'),
-        ),
+          const _StripeFromTile(),
+        ],
       );
     }
     final checked = state.checkedAt;
@@ -385,8 +391,8 @@ class StripeSettings extends ConsumerWidget {
           subtitle: Text(
             state.error ??
                 [
-                  '${state.payments.length} payments since January '
-                      '${ref.read(clockProvider)().year - 1}',
+                  '${state.payments.length} payments since '
+                      '${_longDate(ref.read(stripeProvider.notifier).since())}',
                   if (checked != null)
                     'checked ${TimeOfDay.fromDateTime(checked).format(context)}',
                 ].join(' · '),
@@ -404,6 +410,7 @@ class StripeSettings extends ConsumerWidget {
                 ),
           onTap: () => openStripePayments(context),
         ),
+        const _StripeFromTile(),
         if (unmatched > 0)
           ListTile(
             contentPadding: const EdgeInsets.only(left: 72, right: 16),
@@ -459,6 +466,67 @@ class StripeSettings extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+const _months = [
+  'January', 'February', 'March', 'April', 'May', 'June', //
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+/// "January 1, 2025".
+String _longDate(DateTime d) => '${_months[d.month - 1]} ${d.day}, ${d.year}';
+
+/// Which day Stripe payments are read from, to change it: set to the day
+/// the app starts being used, so older payments don't wait for sessions
+/// that were never added.
+class _StripeFromTile extends ConsumerWidget {
+  const _StripeFromTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final set = ref.watch(
+      settingsProvider.select((s) => s.business.stripeFrom),
+    );
+    final stripe = ref.read(stripeProvider.notifier);
+    final from = stripe.since();
+    return ListTile(
+      key: const Key('stripeFrom'),
+      contentPadding: const EdgeInsets.only(left: 72, right: 16),
+      title: Text('Read payments from ${_longDate(from)}'),
+      subtitle: Text(
+        set == null
+            ? 'January 1 of last year. Set it to the day you started using '
+                  'the app, so older payments don\'t wait for a session.'
+            : 'Older payments are left out, on every device.',
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (set != null)
+            IconButton(
+              tooltip: 'Back to January 1 of last year',
+              icon: const Icon(Icons.restart_alt),
+              onPressed: () => stripe.setSince(null),
+            ),
+          IconButton(
+            tooltip: 'Change the start date',
+            icon: const Icon(Icons.edit_calendar_outlined),
+            onPressed: () async {
+              final now = ref.read(clockProvider)();
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: from,
+                firstDate: DateTime(2015),
+                lastDate: DateTime(now.year + 1, 12, 31),
+                helpText: 'Read Stripe payments from',
+              );
+              if (picked != null) await stripe.setSince(picked);
+            },
+          ),
+        ],
+      ),
     );
   }
 }

@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../models/place.dart';
+import '../models/saved_address.dart';
 import '../services/session_alarms.dart';
 import 'providers.dart';
 
@@ -122,6 +123,15 @@ class SessionAlarms {
 
   static const _testId = 999999;
 
+  /// Whether this phone rings for sessions.
+  bool get enabled => _ref.read(localStoreProvider).sessionAlarmsOn;
+
+  /// Turns this phone's session alarms on or off (only here).
+  Future<void> setEnabled(bool on) async {
+    await _ref.read(localStoreProvider).setSessionAlarmsOn(on);
+    await reschedule();
+  }
+
   Map<String, int> _drives() {
     final raw = _ref.read(localStoreProvider).recordsRaw(_drivesKey);
     if (raw == null) return {};
@@ -163,11 +173,15 @@ class SessionAlarms {
     final settings = _ref.read(settingsProvider);
     final biz = settings.business;
     final now = _ref.read(clockProvider)();
+    // Turned off on this phone: none set (and any set before cancelled).
+    final on = store.sessionAlarmsOn;
 
     // Drive times not known yet, measured once and kept.
     final drives = _drives();
     final measurer = _ref.read(routeMeasurerProvider);
-    final ahead = bookingsAhead(clients, now);
+    final ahead = on
+        ? bookingsAhead(clients, now)
+        : const <(SavedAddress, ScheduledJob)>[];
     var measured = false;
     for (final (c, b) in ahead) {
       final from = driveStart(c, b, ahead, settings.home);
@@ -183,14 +197,16 @@ class SessionAlarms {
     }
     if (measured) await store.setRecordsRaw(_drivesKey, jsonEncode(drives));
 
-    final alarms = sessionAlarms(
-      clients: clients,
-      now: now,
-      home: settings.home,
-      driveMinutes: (a, b) => drives[_pair(a, b)],
-      bufferMinutes: biz.leaveBufferMinutes,
-      wrapUpMinutes: biz.wrapUpMinutes,
-    );
+    final alarms = !on
+        ? const <SessionAlarm>[]
+        : sessionAlarms(
+            clients: clients,
+            now: now,
+            home: settings.home,
+            driveMinutes: (a, b) => drives[_pair(a, b)],
+            bufferMinutes: biz.leaveBufferMinutes,
+            wrapUpMinutes: biz.wrapUpMinutes,
+          );
 
     final plugin = await _plugin();
     final android = _android(plugin);

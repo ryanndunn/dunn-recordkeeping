@@ -48,4 +48,5 @@ app.*.map.json
 .widget_preview/
 
 # Google OAuth client IDs for this build (see config/google_oauth.example.json)
-/config/google_oauth.json
+/config/google_oauth*.json
+!/config/google_oauth.example.json

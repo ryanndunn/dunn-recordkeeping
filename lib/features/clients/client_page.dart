@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../models/place.dart';
@@ -30,13 +29,14 @@ import '../policy_forms/policy_forms_page.dart';
 import '../../services/jobs.dart' show formatHours;
 import 'client_status.dart';
 import '../../widgets/refresh_all_button.dart';
+import '../../services/open_link.dart';
 
 /// Opens [uri] in whatever app handles it, or says nothing can.
 Future<void> openClientLink(BuildContext context, Uri uri) async {
   final messenger = ScaffoldMessenger.of(context);
   var opened = false;
   try {
-    opened = await launchUrl(uri);
+    opened = await openLink(uri);
   } catch (_) {}
   if (!opened) {
     messenger.showSnackBar(
