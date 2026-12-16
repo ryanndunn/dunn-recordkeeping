@@ -28,14 +28,25 @@ class MileageApp extends StatelessWidget {
     // Titles line up on the left everywhere (the Mac centers them by
     // default).
     const appBar = AppBarTheme(centerTitle: false);
+    // Dialogs come closer to the sides of a phone screen (the default
+    // leaves 40 on each side), so their text has room. Wider windows
+    // aren't affected: dialogs are narrower than the window there.
+    const dialog = DialogThemeData(
+      insetPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+    );
     return MaterialApp(
       title: 'Dunn Record Keeping',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: seed, appBarTheme: appBar),
+      theme: ThemeData(
+        colorSchemeSeed: seed,
+        appBarTheme: appBar,
+        dialogTheme: dialog,
+      ),
       darkTheme: ThemeData(
         colorSchemeSeed: seed,
         brightness: Brightness.dark,
         appBarTheme: appBar,
+        dialogTheme: dialog,
       ),
       home: const HomeShell(),
     );
@@ -272,50 +283,57 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ],
         ),
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: _select,
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.people_outline),
-            selectedIcon: Icon(Icons.people),
-            label: 'Clients',
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: newLeads > 0,
-              label: Text('$newLeads'),
-              child: const Icon(Icons.mark_email_unread_outlined),
-            ),
-            selectedIcon: Badge(
-              isLabelVisible: newLeads > 0,
-              label: Text('$newLeads'),
-              child: const Icon(Icons.mark_email_unread),
-            ),
-            label: 'Leads',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.groups_outlined),
-            selectedIcon: Icon(Icons.groups),
-            label: 'Club',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.calendar_month_outlined),
-            selectedIcon: Icon(Icons.calendar_month),
-            label: 'Calendar',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.payments_outlined),
-            selectedIcon: Icon(Icons.payments),
-            label: 'Billing',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: 'Settings',
-          ),
-        ],
+      // Six labels share a phone's width: with large text they'd break
+      // mid-word ("Calend-ar"), so they stop growing a little past normal.
+      bottomNavigationBar: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.1,
+        child: _navigationBar(newLeads),
       ),
     );
   }
+
+  Widget _navigationBar(int newLeads) => NavigationBar(
+    selectedIndex: _index,
+    onDestinationSelected: _select,
+    destinations: [
+      const NavigationDestination(
+        icon: Icon(Icons.people_outline),
+        selectedIcon: Icon(Icons.people),
+        label: 'Clients',
+      ),
+      NavigationDestination(
+        icon: Badge(
+          isLabelVisible: newLeads > 0,
+          label: Text('$newLeads'),
+          child: const Icon(Icons.mark_email_unread_outlined),
+        ),
+        selectedIcon: Badge(
+          isLabelVisible: newLeads > 0,
+          label: Text('$newLeads'),
+          child: const Icon(Icons.mark_email_unread),
+        ),
+        label: 'Leads',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.groups_outlined),
+        selectedIcon: Icon(Icons.groups),
+        label: 'Club',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.calendar_month_outlined),
+        selectedIcon: Icon(Icons.calendar_month),
+        label: 'Calendar',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.payments_outlined),
+        selectedIcon: Icon(Icons.payments),
+        label: 'Billing',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.settings_outlined),
+        selectedIcon: Icon(Icons.settings),
+        label: 'Settings',
+      ),
+    ],
+  );
 }

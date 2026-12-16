@@ -51,15 +51,7 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
   Future<void> _add(BuildContext context, WidgetRef ref) async {
     final input = await showClientDialog(context, title: 'New client');
     if (input == null) return;
-    await ref
-        .read(addressesProvider.notifier)
-        .add(
-          name: input.name,
-          place: input.place,
-          email: input.email,
-          phone: input.phone,
-          contactName: input.contactName,
-        );
+    await addClient(ref.read(addressesProvider.notifier), input);
   }
 
   void _openClient(BuildContext context, SavedAddress client) =>
@@ -158,6 +150,9 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                     builder: (context, constraints) {
                       final width = constraints.maxWidth;
                       final small = Theme.of(context).textTheme.bodyMedium;
+                      final stacked =
+                          width < 480 &&
+                          MediaQuery.textScalerOf(context).scale(10) > 11.5;
                       const pill = OutlineInputBorder(
                         borderRadius: BorderRadius.all(Radius.circular(28)),
                       );
@@ -169,10 +164,22 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                               width,
                               const EdgeInsets.fromLTRB(16, 4, 16, 8),
                             ),
-                            child: Row(
+                            // With large text on a phone, the filter and
+                            // the search box each get a line.
+                            child: Flex(
+                              direction: stacked
+                                  ? Axis.vertical
+                                  : Axis.horizontal,
+                              crossAxisAlignment: stacked
+                                  ? CrossAxisAlignment.stretch
+                                  : CrossAxisAlignment.center,
                               children: [
                                 SizedBox(
-                                  width: width < 480 ? 150 : 210,
+                                  width: stacked
+                                      ? null
+                                      : width < 480
+                                      ? 150
+                                      : 210,
                                   child: DropdownButtonFormField<int>(
                                     initialValue: _show?.index ?? -1,
                                     isExpanded: true,
@@ -229,9 +236,10 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: TextField(
+                                const SizedBox(width: 8, height: 8),
+                                _expandedUnless(
+                                  stacked,
+                                  TextField(
                                     controller: _search,
                                     style: small,
                                     textInputAction: TextInputAction.search,
@@ -354,6 +362,10 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
   }
 }
 
+/// [child], filling the rest of a row unless [stacked] (in a column).
+Widget _expandedUnless(bool stacked, Widget child) =>
+    stacked ? child : Expanded(child: child);
+
 class _ClientTile extends StatelessWidget {
   const _ClientTile({
     required this.client,
@@ -392,6 +404,22 @@ class _ClientTile extends StatelessWidget {
     ].where((s) => s.isNotEmpty).join(' · ');
     final next = nextBooking(c, now);
     final undated = c.scheduled.where((s) => s.undated).length;
+    final actions = [
+      if (onCall != null)
+        IconButton(
+          tooltip: 'Call ${c.name}',
+          icon: const Icon(Icons.phone_outlined),
+          onPressed: onCall,
+        ),
+      if (onEmail != null)
+        IconButton(
+          tooltip: 'Email ${c.name}',
+          icon: const Icon(Icons.email_outlined),
+          onPressed: onEmail,
+        ),
+    ];
+    // On a phone the buttons go under the text, which keeps the width.
+    final narrow = isNarrow(context);
     return ListTile(
       onTap: onTap,
       leading: c.isVerified
@@ -485,26 +513,13 @@ class _ClientTile extends StatelessWidget {
                     'Google Maps.',
             ].join('\n'),
           ),
+          if (narrow && actions.isNotEmpty) TileActions(children: actions),
         ],
       ),
       isThreeLine: true,
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (onCall != null)
-            IconButton(
-              tooltip: 'Call ${c.name}',
-              icon: const Icon(Icons.phone_outlined),
-              onPressed: onCall,
-            ),
-          if (onEmail != null)
-            IconButton(
-              tooltip: 'Email ${c.name}',
-              icon: const Icon(Icons.email_outlined),
-              onPressed: onEmail,
-            ),
-        ],
-      ),
+      trailing: narrow || actions.isEmpty
+          ? null
+          : Row(mainAxisSize: MainAxisSize.min, children: actions),
     );
   }
 }
@@ -541,9 +556,13 @@ class _BillBadge extends StatelessWidget {
         children: [
           Icon(icon, size: 14, color: c.fg),
           const SizedBox(width: 4),
-          Text(
-            totals.total > 0 ? '$what · ${formatDollars(totals.total)}' : what,
-            style: theme.textTheme.labelMedium?.copyWith(color: c.fg),
+          Flexible(
+            child: Text(
+              totals.total > 0
+                  ? '$what · ${formatDollars(totals.total)}'
+                  : what,
+              style: theme.textTheme.labelMedium?.copyWith(color: c.fg),
+            ),
           ),
         ],
       ),

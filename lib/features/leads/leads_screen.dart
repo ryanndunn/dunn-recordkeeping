@@ -66,13 +66,7 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
     );
     if (input == null) return;
     final clients = ref.read(addressesProvider.notifier);
-    final added = await clients.add(
-      name: input.name,
-      place: input.place,
-      email: input.email,
-      phone: input.phone,
-      contactName: input.contactName,
-    );
+    final added = await addClient(clients, input);
     // Already booked a consultation through the appointment schedule.
     final booked = ref.read(
       bookedConsultationsProvider,
@@ -137,7 +131,7 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
                 for (final s in LeadStatus.values)
                   ButtonSegment(
                     value: s,
-                    label: Text('${s.label} (${count(s)})'),
+                    label: SegmentLabel('${s.label} (${count(s)})'),
                   ),
               ],
               selected: {_show},

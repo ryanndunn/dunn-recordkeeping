@@ -240,27 +240,42 @@ class StripePaymentsPage extends ConsumerWidget {
     ];
     final theme = Theme.of(context);
 
+    // On a phone the buttons go under the text, which keeps the width.
+    final narrow = isNarrow(context);
     Widget tile(StripePayment p) {
       final d = decisions[p.id];
+      final Widget? button = p.fullyRefunded
+          ? null
+          : d == null
+          ? FilledButton(
+              onPressed: () => matchStripePayment(context, ref, p),
+              child: const Text('Match'),
+            )
+          : TextButton(
+              onPressed: () => matchStripePayment(context, ref, p),
+              child: const Text('Change'),
+            );
+      final details = Text(
+        '${formatShortDate(p.at.toLocal())} · ${p.method.label} · '
+        '${stripeStatus(d, clients, p)}',
+      );
       return ListTile(
         leading: const Icon(Icons.credit_card),
         title: Text('${p.who} · ${_cents(p.net)}'),
-        subtitle: Text(
-          '${formatShortDate(p.at.toLocal())} · ${p.method.label} · '
-          '${stripeStatus(d, clients, p)}',
-        ),
-        onTap: () => showStripePayment(context, ref, p),
-        trailing: p.fullyRefunded
-            ? null
-            : d == null
-            ? FilledButton(
-                onPressed: () => matchStripePayment(context, ref, p),
-                child: const Text('Match'),
+        subtitle: narrow && button != null
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  details,
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: button,
+                  ),
+                ],
               )
-            : TextButton(
-                onPressed: () => matchStripePayment(context, ref, p),
-                child: const Text('Change'),
-              ),
+            : details,
+        onTap: () => showStripePayment(context, ref, p),
+        trailing: narrow ? null : button,
       );
     }
 
@@ -351,24 +366,34 @@ class StripeSettings extends ConsumerWidget {
     final unmatched = ref.watch(unmatchedStripeProvider).length;
     final scheme = Theme.of(context).colorScheme;
     if (key == null) {
+      final connect = FilledButton(
+        onPressed: () => showDialog<void>(
+          context: context,
+          builder: (_) => const _ConnectStripeDialog(),
+        ),
+        child: const Text('Connect'),
+      );
+      // On a phone the button goes under the text.
+      final narrow = isNarrow(context);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ListTile(
             leading: const Icon(Icons.credit_card),
             title: const Text('Connect Stripe'),
-            subtitle: const Text(
-              'Reads payments from your payment links, marks the session each '
-              'one paid for, and records Stripe\'s fees as expenses. Read only.',
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Reads payments from your payment links, marks the session '
+                  'each one paid for, and records Stripe\'s fees as expenses. '
+                  'Read only.',
+                ),
+                if (narrow) ...[const SizedBox(height: 8), connect],
+              ],
             ),
             isThreeLine: true,
-            trailing: FilledButton(
-              onPressed: () => showDialog<void>(
-                context: context,
-                builder: (_) => const _ConnectStripeDialog(),
-              ),
-              child: const Text('Connect'),
-            ),
+            trailing: narrow ? null : connect,
           ),
           const _StripeFromTile(),
         ],

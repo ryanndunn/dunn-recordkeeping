@@ -50,3 +50,6 @@ app.*.map.json
 # Google OAuth client IDs for this build (see config/google_oauth.example.json)
 /config/google_oauth*.json
 !/config/google_oauth.example.json
+
+# Phone-size screenshots from test_phone/ (re-made by the harness)
+/test_phone/goldens/

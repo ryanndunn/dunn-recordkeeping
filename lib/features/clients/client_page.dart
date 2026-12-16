@@ -446,7 +446,7 @@ class _ClientDetails extends ConsumerWidget {
           child: Column(
             children: [
               // The client themself, then anyone else.
-              _ContactRow(
+              ContactRow(
                 clientId: c.id,
                 key: ValueKey('contact-primary-${c.id}'),
                 contact: c.primaryContact,
@@ -457,10 +457,7 @@ class _ClientDetails extends ConsumerWidget {
                       contactName: updated.name,
                       phone: updated.phone,
                       email: updated.email,
-                      // "Primary" is the default, so it isn't stored.
-                      contactLabel: updated.label == 'Primary'
-                          ? ''
-                          : updated.label,
+                      contactLabel: updated.label,
                       primarySigns: updated.signsPolicies,
                       primaryPays: updated.pays,
                       primaryPayment: updated.payment,
@@ -473,7 +470,7 @@ class _ClientDetails extends ConsumerWidget {
               ),
               for (final p in c.contacts) ...[
                 const Divider(height: 1),
-                _ContactRow(
+                ContactRow(
                   clientId: c.id,
                   key: ValueKey('contact-${p.id}'),
                   contact: p,
@@ -490,7 +487,7 @@ class _ClientDetails extends ConsumerWidget {
                 ),
               ],
               const Divider(height: 1),
-              _AddContact(
+              AddContact(
                 clientId: c.id,
                 key: ValueKey('add-contact-${c.id}'),
                 onAdd: (p) => saveContacts((all) => [...all, p]),
@@ -533,7 +530,7 @@ class _ClientDetails extends ConsumerWidget {
             children: [
               for (final (i, l) in addresses.indexed) ...[
                 if (i > 0) const Divider(height: 1),
-                _LocationRow(
+                LocationRow(
                   key: ValueKey('location-${c.id}-${l.id}'),
                   location: l,
                   onSave: (updated) => saveAddresses(
@@ -551,7 +548,7 @@ class _ClientDetails extends ConsumerWidget {
                 ),
               ],
               const Divider(height: 1),
-              _AddLocation(
+              AddLocation(
                 key: ValueKey('add-location-${c.id}'),
                 onAdd: (label, place, large) => saveAddresses(
                   (all) => [
@@ -724,24 +721,32 @@ class _HeaderState extends State<_Header> {
               ],
             ),
           );
+    // Smaller on a phone, leaving the name more room.
+    final narrow = isNarrow(context);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         CircleAvatar(
-          radius: 32,
+          radius: narrow ? 24 : 32,
           backgroundColor: client.isVerified
               ? scheme.primaryContainer
               : scheme.errorContainer,
           child: client.isVerified
               ? Text(
                   clientInitials(client.name),
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    color: scheme.onPrimaryContainer,
-                  ),
+                  style:
+                      (narrow
+                              ? theme.textTheme.titleMedium
+                              : theme.textTheme.titleLarge)
+                          ?.copyWith(color: scheme.onPrimaryContainer),
                 )
-              : Icon(Icons.warning_amber, size: 30, color: scheme.error),
+              : Icon(
+                  Icons.warning_amber,
+                  size: narrow ? 24 : 30,
+                  color: scheme.error,
+                ),
         ),
-        const SizedBox(width: 16),
+        SizedBox(width: narrow ? 12 : 16),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -832,7 +837,11 @@ class _ContactButtons extends StatelessWidget {
             children: [
               Icon(icon),
               const SizedBox(height: 4),
-              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+              // Shrinks a little on a phone rather than cutting it off.
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(label, maxLines: 1, softWrap: false),
+              ),
             ],
           ),
         ),
@@ -1123,8 +1132,11 @@ class _TravelFeeCard extends ConsumerWidget {
     final biz = ref.watch(settingsProvider.select((s) => s.business));
     final t = client.travel;
     final from = biz.travelFrom.split(',').first;
-    final far = t != null && t.extraMiles > 0;
-    final fee = far ? travelFee(t.extraMiles, client.hourlyRate) : 0.0;
+    final far = t != null && t.extraMinutes > 0;
+    final fee = far ? travelFee(t.extraMinutes, client.hourlyRate) : 0.0;
+    String drive(TravelMeasure t) => t.backMinutes == null
+        ? '${t.minutes} min'
+        : '${t.minutes} min there, ${t.backMinutes} back';
     final String title;
     final String subtitle;
     if (!biz.travelOn) {
@@ -1136,16 +1148,17 @@ class _TravelFeeCard extends ConsumerWidget {
           'Measured with Google Maps when the app starts or the address '
           'changes. Needs the API key in Settings.';
     } else if (!far) {
-      title = '${t.minutes} min from $from';
-      subtitle = 'Within ${biz.freeDriveMinutes} minutes: no travel fee.';
+      title = '${drive(t)} from $from';
+      subtitle =
+          'Within ${biz.freeDriveMinutes} minutes each way on average: '
+          'no travel fee.';
     } else {
-      title =
-          '${t.minutes} min from $from · '
-          '${t.extraMiles.toStringAsFixed(1)} extra miles each way';
+      title = '${drive(t)} from $from · ${t.extraMinutes} min charged';
       subtitle = client.noTravelFee
           ? 'No travel fee for this client.'
-          : '${formatDollars(fee)} travel fee per session '
-                '(a minute of work per extra mile, each way).';
+          : '${formatDollars(fee)} travel fee per session: the average '
+                'drive less ${biz.freeDriveMinutes} minutes, each way, at '
+                'the hourly rate.';
     }
     // The other addresses' drives: a session going to several is charged
     // on the farthest.
@@ -1154,12 +1167,11 @@ class _TravelFeeCard extends ConsumerWidget {
         for (final l in client.locations)
           switch (client.travelTo(l)) {
             null => '${l.label}: not measured yet',
-            final lt when lt.extraMiles <= 0 =>
-              '${l.label}: ${lt.minutes} min, no travel fee',
+            final lt when lt.extraMinutes <= 0 =>
+              '${l.label}: ${drive(lt)}, no travel fee',
             final lt =>
-              '${l.label}: ${lt.minutes} min · '
-                  '${lt.extraMiles.toStringAsFixed(1)} extra miles · '
-                  '${formatDollars(travelFee(lt.extraMiles, client.hourlyRate))}',
+              '${l.label}: ${drive(lt)} · ${lt.extraMinutes} min charged · '
+                  '${formatDollars(travelFee(lt.extraMinutes, client.hourlyRate))}',
           },
     ];
     final fullSubtitle = others.isEmpty
@@ -1170,10 +1182,31 @@ class _TravelFeeCard extends ConsumerWidget {
             'A session going to more than one address is charged for the '
                 'farthest.',
           ].join('\n');
+    final canTurnOff = far && biz.travelOn;
     return Card.outlined(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
-      child: far && biz.travelOn
+      child: canTurnOff && isNarrow(context)
+          // On a phone the switch goes under the text, which keeps the
+          // width.
+          ? ListTile(
+              leading: const Icon(Icons.directions_car_outlined),
+              title: Text(title),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(fullSubtitle),
+                  Row(
+                    children: [
+                      const Expanded(child: Text('Charge the travel fee')),
+                      Switch(value: !client.noTravelFee, onChanged: onCharge),
+                    ],
+                  ),
+                ],
+              ),
+              onTap: () => onCharge(client.noTravelFee),
+            )
+          : canTurnOff
           ? SwitchListTile(
               secondary: const Icon(Icons.directions_car_outlined),
               title: Text(title),
@@ -1336,8 +1369,8 @@ class _EditableTextState extends State<_EditableText> {
 /// Someone to reach about the client (the client themself first), with
 /// their label and call and email buttons. Tap the row to edit them, or
 /// remove them ([onRemove] is null for the client themself).
-class _ContactRow extends StatefulWidget {
-  const _ContactRow({
+class ContactRow extends StatefulWidget {
+  const ContactRow({
     super.key,
     required this.clientId,
     required this.contact,
@@ -1355,10 +1388,10 @@ class _ContactRow extends StatefulWidget {
   final String? policyNote;
 
   @override
-  State<_ContactRow> createState() => _ContactRowState();
+  State<ContactRow> createState() => _ContactRowState();
 }
 
-class _ContactRowState extends State<_ContactRow> {
+class _ContactRowState extends State<ContactRow> {
   bool _editing = false;
 
   @override
@@ -1385,14 +1418,35 @@ class _ContactRowState extends State<_ContactRow> {
     final details = [p.phone, p.email].where((x) => x.isNotEmpty).join('\n');
     final note = widget.policyNote;
     final signed = note != null && note.startsWith('Signed');
+    final actions = [
+      if (p.phone.isNotEmpty)
+        IconButton(
+          tooltip: 'Call ${p.name}',
+          icon: const Icon(Icons.phone_outlined),
+          onPressed: () =>
+              openClientLink(context, Uri(scheme: 'tel', path: p.phone)),
+        ),
+      if (p.email.isNotEmpty)
+        IconButton(
+          tooltip: 'Email ${p.name}',
+          icon: const Icon(Icons.email_outlined),
+          onPressed: () =>
+              openClientLink(context, Uri(scheme: 'mailto', path: p.email)),
+        ),
+    ];
+    // On a phone the buttons go under the text, which keeps the width.
+    final narrow = isNarrow(context);
     return ListTile(
       onTap: () => setState(() => _editing = true),
       leading: const Icon(Icons.person_outline),
-      title: Row(
+      // The label goes under the name when both don't fit.
+      title: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Flexible(child: Text(p.name)),
-          if (p.label.isNotEmpty) ...[
-            const SizedBox(width: 8),
+          Text(p.name),
+          if (p.label.isNotEmpty)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
@@ -1406,7 +1460,6 @@ class _ContactRowState extends State<_ContactRow> {
                 ),
               ),
             ),
-          ],
         ],
       ),
       subtitle: Column(
@@ -1418,13 +1471,13 @@ class _ContactRowState extends State<_ContactRow> {
                 ? TextStyle(color: theme.colorScheme.onSurfaceVariant)
                 : null,
           ),
-          if (p.pays)
+          if (p.pays || p.taxReceipt)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Row(
                 children: [
                   Icon(
-                    Icons.payments_outlined,
+                    p.pays ? Icons.payments_outlined : Icons.receipt_long,
                     size: 16,
                     color: theme.colorScheme.secondary,
                   ),
@@ -1432,11 +1485,14 @@ class _ContactRowState extends State<_ContactRow> {
                   Flexible(
                     child: Text(
                       [
-                        'Pays',
-                        p.payment == null
-                            ? 'how not set'
-                            : 'by ${p.payment!.label}',
-                        if (p.taxReceipt) 'needs tax receipts',
+                        if (p.pays) ...[
+                          'Pays',
+                          p.payment == null
+                              ? 'how not set'
+                              : 'by ${p.payment!.label}',
+                          if (p.taxReceipt) 'needs tax receipts',
+                        ] else
+                          'Needs tax receipts',
                       ].join(' · '),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.secondary,
@@ -1472,44 +1528,37 @@ class _ContactRowState extends State<_ContactRow> {
                 ],
               ),
             ),
+          if (narrow && actions.isNotEmpty) TileActions(children: actions),
         ],
       ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (p.phone.isNotEmpty)
-            IconButton(
-              tooltip: 'Call ${p.name}',
-              icon: const Icon(Icons.phone_outlined),
-              onPressed: () =>
-                  openClientLink(context, Uri(scheme: 'tel', path: p.phone)),
-            ),
-          if (p.email.isNotEmpty)
-            IconButton(
-              tooltip: 'Email ${p.name}',
-              icon: const Icon(Icons.email_outlined),
-              onPressed: () =>
-                  openClientLink(context, Uri(scheme: 'mailto', path: p.email)),
-            ),
-        ],
-      ),
+      trailing: narrow || actions.isEmpty
+          ? null
+          : Row(mainAxisSize: MainAxisSize.min, children: actions),
     );
   }
 }
 
 /// "Add a contact" button, which opens an empty editor.
-class _AddContact extends StatefulWidget {
-  const _AddContact({super.key, required this.clientId, required this.onAdd});
+class AddContact extends StatefulWidget {
+  const AddContact({
+    super.key,
+    required this.clientId,
+    required this.onAdd,
+    this.defaults,
+  });
 
   final String clientId;
+
+  /// What a new contact starts with (its ID isn't used).
+  final ClientContact? defaults;
 
   final Future<void> Function(ClientContact contact) onAdd;
 
   @override
-  State<_AddContact> createState() => _AddContactState();
+  State<AddContact> createState() => _AddContactState();
 }
 
-class _AddContactState extends State<_AddContact> {
+class _AddContactState extends State<AddContact> {
   bool _adding = false;
 
   @override
@@ -1517,6 +1566,7 @@ class _AddContactState extends State<_AddContact> {
     if (_adding) {
       return _ContactEditor(
         clientId: widget.clientId,
+        defaults: widget.defaults,
         onCancel: () => setState(() => _adding = false),
         onSave: (p) async {
           setState(() => _adding = false);
@@ -1536,7 +1586,7 @@ class _AddContactState extends State<_AddContact> {
 
 /// Suggested contact labels.
 const contactLabelSuggestions = [
-  'Primary',
+  'Client',
   'Spouse',
   'Partner',
   'Family',
@@ -1552,11 +1602,15 @@ class _ContactEditor extends ConsumerStatefulWidget {
     required this.onCancel,
     this.onRemove,
     this.initial,
+    this.defaults,
   });
 
   /// Whose contact this is.
   final String clientId;
   final ClientContact? initial;
+
+  /// What a new contact starts with, when not editing [initial].
+  final ClientContact? defaults;
   final Future<void> Function(ClientContact contact) onSave;
   final VoidCallback onCancel;
   final Future<void> Function()? onRemove;
@@ -1566,14 +1620,15 @@ class _ContactEditor extends ConsumerStatefulWidget {
 }
 
 class _ContactEditorState extends ConsumerState<_ContactEditor> {
-  late final _name = TextEditingController(text: widget.initial?.name ?? '');
-  late final _phone = TextEditingController(text: widget.initial?.phone ?? '');
-  late final _email = TextEditingController(text: widget.initial?.email ?? '');
-  late final _label = TextEditingController(text: widget.initial?.label ?? '');
-  late bool _signs = widget.initial?.signsPolicies ?? false;
-  late bool _pays = widget.initial?.pays ?? false;
-  late PreferredPayment? _payment = widget.initial?.payment;
-  late bool _taxReceipt = widget.initial?.taxReceipt ?? false;
+  late final _start = widget.initial ?? widget.defaults;
+  late final _name = TextEditingController(text: _start?.name ?? '');
+  late final _phone = TextEditingController(text: _start?.phone ?? '');
+  late final _email = TextEditingController(text: _start?.email ?? '');
+  late final _label = TextEditingController(text: _start?.label ?? '');
+  late bool _signs = _start?.signsPolicies ?? false;
+  late bool _pays = _start?.pays ?? false;
+  late PreferredPayment? _payment = _start?.payment;
+  late bool _taxReceipt = _start?.taxReceipt ?? false;
   String? _emailError;
 
   @override
@@ -1612,7 +1667,7 @@ class _ContactEditorState extends ConsumerState<_ContactEditor> {
             pays: _pays,
             payment: _payment,
             clearPayment: _payment == null,
-            taxReceipt: _pays && _taxReceipt,
+            taxReceipt: _taxReceipt,
           ) ??
           ClientContact(
             id: _uuid.v4(),
@@ -1623,7 +1678,7 @@ class _ContactEditorState extends ConsumerState<_ContactEditor> {
             signsPolicies: _signs,
             pays: _pays,
             payment: _payment,
-            taxReceipt: _pays && _taxReceipt,
+            taxReceipt: _taxReceipt,
           ),
     );
   }
@@ -1756,14 +1811,14 @@ class _ContactEditorState extends ConsumerState<_ContactEditor> {
                 ],
               ),
             ),
-            CheckboxListTile(
-              value: _taxReceipt,
-              onChanged: (v) => setState(() => _taxReceipt = v ?? false),
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('Needs tax receipts'),
-            ),
           ],
+          CheckboxListTile(
+            value: _taxReceipt,
+            onChanged: (v) => setState(() => _taxReceipt = v ?? false),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Needs tax receipts'),
+          ),
           Row(
             children: [
               if (widget.onRemove != null)
@@ -1796,8 +1851,8 @@ String addressTitle(ClientLocation l) => l.label.isEmpty ? 'Address' : l.label;
 
 /// One of the client's addresses (all equal). Tap to rename, move or
 /// remove it ([onRemove] is null for the only address).
-class _LocationRow extends StatefulWidget {
-  const _LocationRow({
+class LocationRow extends StatefulWidget {
+  const LocationRow({
     super.key,
     required this.location,
     required this.onSave,
@@ -1809,10 +1864,10 @@ class _LocationRow extends StatefulWidget {
   final Future<void> Function()? onRemove;
 
   @override
-  State<_LocationRow> createState() => _LocationRowState();
+  State<LocationRow> createState() => _LocationRowState();
 }
 
-class _LocationRowState extends State<_LocationRow> {
+class _LocationRowState extends State<LocationRow> {
   bool _editing = false;
 
   @override
@@ -1838,6 +1893,21 @@ class _LocationRowState extends State<_LocationRow> {
     }
     final scheme = Theme.of(context).colorScheme;
     final verified = l.placeId != null;
+    final actions = [
+      IconButton(
+        tooltip: 'Directions to ${addressTitle(l)}',
+        icon: const Icon(Icons.directions_outlined),
+        onPressed: () =>
+            openClientLink(context, directionsUri(l.address, l.placeId)),
+      ),
+      IconButton(
+        tooltip: 'Edit ${addressTitle(l)}',
+        icon: const Icon(Icons.edit_outlined),
+        onPressed: () => setState(() => _editing = true),
+      ),
+    ];
+    // On a phone the buttons go under the address, which keeps the width.
+    final narrow = isNarrow(context);
     return ListTile(
       onTap: () => setState(() => _editing = true),
       leading: Icon(
@@ -1855,39 +1925,27 @@ class _LocationRowState extends State<_LocationRow> {
               'Not verified. Tap to pick it from Google Maps.',
               style: TextStyle(color: scheme.error),
             ),
+          if (narrow) TileActions(children: actions),
         ],
       ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            tooltip: 'Directions to ${addressTitle(l)}',
-            icon: const Icon(Icons.directions_outlined),
-            onPressed: () =>
-                openClientLink(context, directionsUri(l.address, l.placeId)),
-          ),
-          IconButton(
-            tooltip: 'Edit ${addressTitle(l)}',
-            icon: const Icon(Icons.edit_outlined),
-            onPressed: () => setState(() => _editing = true),
-          ),
-        ],
-      ),
+      trailing: narrow
+          ? null
+          : Row(mainAxisSize: MainAxisSize.min, children: actions),
     );
   }
 }
 
 /// "Add another address" button, which opens an empty editor.
-class _AddLocation extends StatefulWidget {
-  const _AddLocation({super.key, required this.onAdd});
+class AddLocation extends StatefulWidget {
+  const AddLocation({super.key, required this.onAdd});
 
   final Future<void> Function(String label, Place place, bool large) onAdd;
 
   @override
-  State<_AddLocation> createState() => _AddLocationState();
+  State<AddLocation> createState() => _AddLocationState();
 }
 
-class _AddLocationState extends State<_AddLocation> {
+class _AddLocationState extends State<AddLocation> {
   bool _adding = false;
 
   @override

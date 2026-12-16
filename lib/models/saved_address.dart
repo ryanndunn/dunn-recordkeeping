@@ -316,7 +316,7 @@ class TravelMeasure {
     required this.to,
     required this.minutes,
     required this.miles,
-    required this.extraMiles,
+    required this.backMinutes,
     required this.freeMinutes,
   });
 
@@ -324,21 +324,34 @@ class TravelMeasure {
   /// again.
   final String from;
   final String to;
+
+  /// The drive there, in minutes, and how far it is.
   final int minutes;
   final double miles;
 
-  /// Miles driven after the free drive time is up (0 if within it).
-  final double extraMiles;
+  /// The drive back, in minutes. Null if measured before drives back
+  /// were (it's measured again).
+  final int? backMinutes;
 
   /// The free drive time it was measured with.
   final int freeMinutes;
+
+  /// The average of the drives there and back.
+  double get averageMinutes => (minutes + (backMinutes ?? minutes)) / 2;
+
+  /// Minutes of driving charged for a session: the average drive less the
+  /// free drive time, each way (0 if within it).
+  int get extraMinutes {
+    final each = averageMinutes - freeMinutes;
+    return each <= 0 ? 0 : (each * 2).round();
+  }
 
   Map<String, dynamic> toJson() => {
     'from': from,
     'to': to,
     'minutes': minutes,
     'miles': miles,
-    'extraMiles': extraMiles,
+    if (backMinutes != null) 'back': backMinutes,
     'free': freeMinutes,
   };
 
@@ -347,7 +360,7 @@ class TravelMeasure {
     to: json['to'] as String? ?? '',
     minutes: (json['minutes'] as num?)?.toInt() ?? 0,
     miles: (json['miles'] as num?)?.toDouble() ?? 0,
-    extraMiles: (json['extraMiles'] as num?)?.toDouble() ?? 0,
+    backMinutes: (json['back'] as num?)?.toInt(),
     freeMinutes: (json['free'] as num?)?.toInt() ?? 0,
   );
 }
@@ -617,7 +630,7 @@ class SavedAddress {
     name: primaryName,
     phone: phone,
     email: email,
-    label: contactLabel.isEmpty ? 'Primary' : contactLabel,
+    label: contactLabel,
     pays: primaryPays,
     payment: primaryPayment,
     taxReceipt: primaryTaxReceipt,
@@ -755,7 +768,10 @@ class SavedAddress {
     for (final stop in b == null ? const [null] : stopsOf(b)) {
       final t = travelTo(stop) ?? (stop == null ? travel : null);
       if (t == null) continue;
-      if (best == null || t.miles > best.travel.miles) {
+      if (best == null ||
+          t.extraMinutes > best.travel.extraMinutes ||
+          (t.extraMinutes == best.travel.extraMinutes &&
+              t.miles > best.travel.miles)) {
         best = (stop: stop, travel: t);
       }
     }

@@ -15,6 +15,8 @@ import 'package:mileage_log/models/money.dart';
 import 'package:mileage_log/state/money_provider.dart';
 import 'package:mileage_log/state/policy_forms_provider.dart';
 import 'package:mileage_log/services/client_jobs.dart';
+import 'package:mileage_log/services/routes_distance_service.dart';
+import 'package:mileage_log/state/travel_measures.dart';
 import 'package:mileage_log/services/stripe.dart';
 import 'package:mileage_log/state/stripe_provider.dart';
 import 'package:mileage_log/models/place.dart';
@@ -428,6 +430,7 @@ Future<ProviderContainer> device(
   /// [remote]).
   FakeRemote Function()? remoteOf,
   FakeStripe? stripe,
+  RouteMeasurer? measurer,
 }) async {
   final container = ProviderContainer(
     overrides: [
@@ -447,6 +450,7 @@ Future<ProviderContainer> device(
       stripeSourceFactoryProvider.overrideWithValue(
         (key) => (stripe ?? FakeStripe())..keysUsed.add(key),
       ),
+      if (measurer != null) routeMeasurerProvider.overrideWithValue(measurer),
     ],
   );
   addTearDown(container.dispose);
@@ -1741,6 +1745,55 @@ void main() {
     });
   });
 
+  test('the travel fee is on the average drive there and back', () async {
+    final measurer = _OneWayStreets();
+    final mac = await device(
+      FakeRemote(),
+      clock: () => DateTime(2026, 12, 15, 9),
+      measurer: measurer,
+    );
+    const far = Place(label: '9 Far Rd', address: '9 Far Rd', placeId: 'f');
+    final c = await mac
+        .read(addressesProvider.notifier)
+        .add(name: 'Far Client', place: far);
+    await mac.read(travelMeasuresProvider).run();
+
+    final t = mac.read(addressesProvider).single.travel!;
+    expect(t.minutes, 35);
+    expect(t.backMinutes, 45);
+    // 40 on average, 10 over each way: 20 minutes at $75.
+    expect(t.extraMinutes, 20);
+    final booked = mac
+        .read(addressesProvider)
+        .single
+        .copyWith(
+          scheduled: [
+            ScheduledJob(
+              id: 'b',
+              start: DateTime(2026, 12, 16, 9),
+              end: DateTime(2026, 12, 16, 12),
+            ),
+          ],
+        );
+    await mac.read(addressesProvider.notifier).replace(booked);
+    final row = mac
+        .read(allSessionsProvider)
+        .where((r) => r.client.id == c.id)
+        .single;
+    expect(
+      priceOf(
+        row.client,
+        row.session,
+        mac.read(settingsProvider).business,
+      )!.travel,
+      25,
+    );
+    expect(measurer.asked, [
+      ('Parkville', '9 Far Rd'),
+      ('9 Far Rd', 'Parkville'),
+    ]);
+  });
+
   group('Stripe', () {
     const clinic = Place(label: 'Clinic', address: '2 Main St', placeId: 'c');
 
@@ -2621,4 +2674,16 @@ void main() {
       );
     });
   });
+}
+
+/// Drives out take 35 minutes and drives back 45.
+class _OneWayStreets implements RouteMeasurer {
+  final asked = <(String, String)>[];
+
+  @override
+  Future<RouteMeasure> measure(Place from, Place to) async {
+    asked.add((from.address.split(',').first, to.address.split(',').first));
+    final home = to.address.startsWith('9 Far') ? 35 : 45;
+    return (miles: 30.0, minutes: home);
+  }
 }

@@ -70,13 +70,7 @@ class _ClubScreenState extends ConsumerState<ClubScreen> {
     );
     if (input == null) return;
     final clients = ref.read(addressesProvider.notifier);
-    final added = await clients.add(
-      name: input.name,
-      place: input.place,
-      email: input.email,
-      phone: input.phone,
-      contactName: input.contactName,
-    );
+    final added = await addClient(clients, input);
     final joined = m.joined;
     await clients.replace(
       added.copyWith(
@@ -133,11 +127,11 @@ class _ClubScreenState extends ConsumerState<ClubScreen> {
               segments: [
                 ButtonSegment(
                   value: _View.members,
-                  label: Text('Members (${members.length})'),
+                  label: SegmentLabel('Members (${members.length})'),
                 ),
                 ButtonSegment(
                   value: _View.webinars,
-                  label: Text('Webinars ($webinarCount)'),
+                  label: SegmentLabel('Webinars ($webinarCount)'),
                 ),
               ],
               selected: {_view},
@@ -331,10 +325,10 @@ class _MemberTile extends StatelessWidget {
               Row(
                 children: [
                   Flexible(
+                    // A long name wraps rather than being cut off.
                     child: Text(
                       m.displayName,
                       style: theme.textTheme.titleMedium,
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   if (isNew) ...[

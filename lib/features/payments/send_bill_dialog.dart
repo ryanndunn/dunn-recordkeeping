@@ -7,6 +7,7 @@ import '../../services/client_jobs.dart';
 import '../../services/stripe.dart';
 import '../../state/providers.dart';
 import '../../state/stripe_provider.dart';
+import '../../widgets/page_body.dart';
 import '../../widgets/payment_fields.dart' show parseAmount, amountText;
 import '../clients/client_page.dart' show openClientLink;
 import '../clients/client_status.dart';
@@ -391,19 +392,19 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
                 segments: [
                   ButtonSegment(
                     value: BillVia.text,
-                    label: const Text('Text'),
+                    label: const SegmentLabel('Text'),
                     icon: const Icon(Icons.sms_outlined),
                     enabled: _to.phone.isNotEmpty,
                   ),
                   ButtonSegment(
                     value: BillVia.email,
-                    label: const Text('Email'),
+                    label: const SegmentLabel('Email'),
                     icon: const Icon(Icons.email_outlined),
                     enabled: _to.email.isNotEmpty,
                   ),
                   const ButtonSegment(
                     value: BillVia.copy,
-                    label: Text('Copy'),
+                    label: SegmentLabel('Copy'),
                     icon: Icon(Icons.copy),
                   ),
                 ],

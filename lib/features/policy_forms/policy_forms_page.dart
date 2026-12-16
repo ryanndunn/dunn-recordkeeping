@@ -215,24 +215,39 @@ class PolicyFormsPage extends ConsumerWidget {
             : '${signerName(client, decision.contactId)} for ${client.name}';
         status = decision.automatic ? '$who (matched)' : who;
       }
+      final button = decision == null
+          ? FilledButton(
+              onPressed: () => pickSignatureOwner(context, ref, s),
+              child: const Text('Match'),
+            )
+          : TextButton(
+              onPressed: () => pickSignatureOwner(context, ref, s),
+              child: const Text('Change'),
+            );
+      final details = Text(
+        '${formLabel(s)} · ${formatShortDate(s.at.toLocal())} · $status',
+      );
+      // On a phone the button goes under the text, which keeps the width.
+      final narrow = isNarrow(context);
       return ListTile(
         leading: Icon(
           s.includesPayment ? Icons.request_quote_outlined : Icons.how_to_reg,
         ),
         title: Text(s.who),
-        subtitle: Text(
-          '${formLabel(s)} · ${formatShortDate(s.at.toLocal())} · $status',
-        ),
-        onTap: () => showSignatureAnswers(context, s),
-        trailing: decision == null
-            ? FilledButton(
-                onPressed: () => pickSignatureOwner(context, ref, s),
-                child: const Text('Match'),
+        subtitle: narrow
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  details,
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: button,
+                  ),
+                ],
               )
-            : TextButton(
-                onPressed: () => pickSignatureOwner(context, ref, s),
-                child: const Text('Change'),
-              ),
+            : details,
+        onTap: () => showSignatureAnswers(context, s),
+        trailing: narrow ? null : button,
       );
     }
 

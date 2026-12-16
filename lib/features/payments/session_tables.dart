@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../models/saved_address.dart';
 import '../../services/client_jobs.dart';
 import '../../widgets/ledger_table.dart';
+import '../../widgets/page_body.dart';
 import '../clients/client_page.dart' show billingColors;
 import '../clients/client_status.dart';
 import '../sessions/session_badges.dart';
@@ -270,6 +271,8 @@ class _AddressLink extends StatelessWidget {
             Flexible(
               child: Text(
                 placesLabel(places),
+                // A phone's card has room for a second line.
+                maxLines: isNarrow(context) ? 2 : 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: scheme.primary,

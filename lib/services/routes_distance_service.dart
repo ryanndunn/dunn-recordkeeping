@@ -4,17 +4,14 @@ import 'package:http/http.dart' as http;
 
 import '../models/place.dart';
 import 'distance_service.dart';
-import 'pricing.dart';
 
-/// A drive as Google maps it: how far, how long without traffic, and how
-/// far past a free drive time (see [RouteMeasurer.measure]).
-typedef RouteMeasure = ({double miles, int minutes, double extraMiles});
+/// A drive as Google maps it: how far, and how long without traffic.
+typedef RouteMeasure = ({double miles, int minutes});
 
 /// Measures drives: for travel fees and the phone's "time to leave".
 abstract class RouteMeasurer {
-  /// The drive from [from] to [to]; [extraMiles] is how far it goes past
-  /// [freeSeconds] into the drive.
-  Future<RouteMeasure> measure(Place from, Place to, {int freeSeconds = 0});
+  /// The drive from [from] to [to].
+  Future<RouteMeasure> measure(Place from, Place to);
 }
 
 /// Real driving distance from Google Routes API (computeRoutes).
@@ -43,30 +40,16 @@ class RoutesDistanceService implements DistanceService, RouteMeasurer {
   }
 
   @override
-  Future<RouteMeasure> measure(
-    Place from,
-    Place to, {
-    int freeSeconds = 0,
-  }) async {
+  Future<RouteMeasure> measure(Place from, Place to) async {
     final route = await _route(
       from,
       to,
-      'routes.distanceMeters,routes.duration,'
-      'routes.legs.steps.distanceMeters,routes.legs.steps.staticDuration',
+      'routes.distanceMeters,routes.duration',
     );
     final meters = (route['distanceMeters'] as num?) ?? 0;
-    final steps = <RouteStep>[
-      for (final leg in (route['legs'] as List?) ?? const [])
-        for (final step in ((leg as Map)['steps'] as List?) ?? const [])
-          (
-            meters: (((step as Map)['distanceMeters'] as num?) ?? 0).toDouble(),
-            seconds: _seconds(step['staticDuration']),
-          ),
-    ];
     return (
       miles: (meters / _metersPerMile * 10).round() / 10,
       minutes: (_seconds(route['duration']) / 60).round(),
-      extraMiles: milesPast(steps, freeSeconds),
     );
   }
 

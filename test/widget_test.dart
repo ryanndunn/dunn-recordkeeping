@@ -153,6 +153,81 @@ Future<void> search(WidgetTester tester, String text) =>
     searchIn(tester, find.byType(TextField).first, text);
 
 /// Types into [field] and waits out the search debounce.
+
+/// In the new-client form: adds an address found by searching [query] and
+/// picking [pick], named [label].
+Future<void> addNewClientAddress(
+  WidgetTester tester,
+  String query,
+  String pick, {
+  String label = '',
+}) async {
+  await tester.ensureVisible(find.text('Add an address'));
+  await tester.tap(find.text('Add an address'));
+  await tester.pumpAndSettle();
+  if (label.isNotEmpty) {
+    await tester.enterText(
+      find.widgetWithText(TextField, 'What is this place? (optional)'),
+      label,
+    );
+  }
+  await searchIn(tester, find.widgetWithText(TextField, 'Address').last, query);
+  await tester.tap(find.text(pick).last);
+  await tester.pumpAndSettle();
+  final add = find.widgetWithText(FilledButton, 'Add').last;
+  await tester.ensureVisible(add);
+  await tester.tap(add);
+  await tester.pumpAndSettle();
+}
+
+/// In the new-client form: opens a new contact, fills in what's given and
+/// ticks [tick] (checkbox titles), then adds it unless [add] is false.
+Future<void> addNewClientContact(
+  WidgetTester tester, {
+  String? name,
+  String? phone,
+  String? email,
+  List<String> tick = const [],
+  bool add = true,
+}) async {
+  await tester.ensureVisible(find.text('Add a contact'));
+  await tester.tap(find.text('Add a contact'));
+  await tester.pumpAndSettle();
+  if (name != null) {
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Contact name'),
+      name,
+    );
+  }
+  if (phone != null) {
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Phone (optional)').last,
+      phone,
+    );
+  }
+  if (email != null) {
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Email (optional)').last,
+      email,
+    );
+  }
+  for (final t in tick) {
+    final box = find.widgetWithText(CheckboxListTile, t).last;
+    await tester.ensureVisible(box);
+    await tester.tap(box);
+    await tester.pumpAndSettle();
+  }
+  if (add) await tapNewClientButton(tester, 'Add');
+}
+
+/// Taps the last [label] button in the new-client form.
+Future<void> tapNewClientButton(WidgetTester tester, String label) async {
+  final b = find.widgetWithText(FilledButton, label).last;
+  await tester.ensureVisible(b);
+  await tester.tap(b);
+  await tester.pumpAndSettle();
+}
+
 Future<void> searchIn(WidgetTester tester, Finder field, String text) async {
   await tester.enterText(field, text);
   await tester.pump(const Duration(milliseconds: 350));
@@ -283,18 +358,71 @@ void main() {
         tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'));
     expect(saveButton().onPressed, isNull);
 
-    await searchIn(tester, find.widgetWithText(TextField, 'Address'), 'elm');
-    await tester.tap(find.text('9 Elm St'));
-    await tester.pumpAndSettle();
+    await addNewClientAddress(tester, 'elm', '9 Elm St');
 
     expect(saveButton().onPressed, isNotNull);
     // Name was filled from Google.
     expect(find.widgetWithText(TextField, '9 Elm St'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tapNewClientButton(tester, 'Save');
     await tester.pumpAndSettle();
 
     expect(find.text('9 Elm St'), findsOneWidget);
     expect(find.text(_elm.address), findsOneWidget);
+  });
+
+  testWidgets('a new client\'s addresses and contacts are all alike, each '
+      'with its own label and details', (tester) async {
+    await pumpApp(tester, _savedPrefs);
+    await openClientsTab(tester);
+    await tester.tap(find.text('Add client'));
+    await tester.pumpAndSettle();
+    expect(find.text('Main contact (optional)'), findsNothing);
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Client name'),
+      'The Smiths',
+    );
+    await addNewClientAddress(tester, 'elm', '9 Elm St', label: 'Home');
+    await addNewClientAddress(
+      tester,
+      'clin',
+      'Springfield Family Clinic',
+      label: 'Storage unit',
+    );
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('Storage unit'), findsOneWidget);
+
+    // A spouse who doesn't pay but needs tax receipts (the first contact
+    // starts out signing and paying; untick paying), and a daughter who
+    // pays.
+    await addNewClientContact(
+      tester,
+      name: 'Sam Smith',
+      tick: ['Pays', 'Needs tax receipts'],
+    );
+    await addNewClientContact(tester, name: 'Dana Smith', tick: ['Pays']);
+    expect(find.text('Sam Smith'), findsOneWidget);
+    expect(find.text('Needs tax receipts'), findsOneWidget);
+
+    await tapNewClientButton(tester, 'Save');
+
+    final prefs = await SharedPreferences.getInstance();
+    final saved = [
+      for (final j in jsonDecode(prefs.getString('addresses_v1')!) as List)
+        SavedAddress.fromJson(j as Map<String, dynamic>),
+    ].firstWhere((c) => c.name == 'The Smiths');
+    expect(
+      [for (final l in saved.allAddresses) l.label],
+      ['Home', 'Storage unit'],
+    );
+    expect(saved.allAddresses.last.address, _clinicGoogle.address);
+    final people = saved.everyone;
+    expect([for (final p in people) p.name], ['Sam Smith', 'Dana Smith']);
+    expect(people.first.pays, isFalse);
+    expect(people.first.taxReceipt, isTrue, reason: 'not only for who pays');
+    expect(people.first.signsPolicies, isTrue);
+    expect(people.first.label, isEmpty);
+    expect(saved.defaultPayer.name, 'Dana Smith');
   });
 
   testWidgets('with a key, trips log Google miles with no estimate tag', (
@@ -359,27 +487,21 @@ void main() {
       find.widgetWithText(TextField, 'Client name'),
       'Jane Smith',
     );
-    await searchIn(tester, find.widgetWithText(TextField, 'Address'), 'elm');
-    await tester.tap(find.text('9 Elm St'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Phone (optional)'),
-      '(309) 555-0142',
+    await addNewClientAddress(tester, 'elm', '9 Elm St');
+    // The first contact starts with the client's name.
+    await addNewClientContact(
+      tester,
+      phone: '(309) 555-0142',
+      email: 'jane.example.com',
     );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Email (optional)'),
-      'jane.example.com',
-    );
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-    await tester.pumpAndSettle();
     expect(find.text('Check the email address'), findsOneWidget);
 
     await tester.enterText(
-      find.widgetWithText(TextField, 'Email (optional)'),
+      find.widgetWithText(TextField, 'Email (optional)').last,
       'jane@example.com',
     );
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-    await tester.pumpAndSettle();
+    await tapNewClientButton(tester, 'Add');
+    await tapNewClientButton(tester, 'Save');
 
     expect(find.text('Jane Smith'), findsOneWidget);
     expect(find.textContaining('(309) 555-0142 · jane@example.com'), findsOne);
@@ -392,7 +514,8 @@ void main() {
     await tester.tap(find.text('Jane Smith'));
     await tester.pumpAndSettle();
     expect(find.text('(309) 555-0142\njane@example.com'), findsOneWidget);
-    expect(find.text('Primary'), findsOneWidget);
+    // No contact is marked as the main one.
+    expect(find.text('Primary'), findsNothing);
   });
 
   testWidgets('a business client has a main contact with their own name', (
@@ -410,19 +533,13 @@ void main() {
       find.widgetWithText(TextField, 'Client name'),
       'Acme Bakery',
     );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Main contact (optional)'),
-      'Pat Owner',
+    await addNewClientAddress(tester, 'elm', '9 Elm St');
+    await addNewClientContact(
+      tester,
+      name: 'Pat Owner',
+      email: 'pat@example.com',
     );
-    await searchIn(tester, find.widgetWithText(TextField, 'Address'), 'elm');
-    await tester.tap(find.text('9 Elm St'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Email (optional)'),
-      'pat@example.com',
-    );
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-    await tester.pumpAndSettle();
+    await tapNewClientButton(tester, 'Save');
 
     // The list shows the business, then who you deal with.
     expect(find.text('Acme Bakery'), findsOneWidget);
@@ -521,8 +638,8 @@ void main() {
     expect(action('Call').onPressed, isNull);
     expect(action('Directions').onPressed, isNotNull);
 
-    // The client is the first contact, labelled Primary. Add a phone.
-    expect(find.text('Primary'), findsOneWidget);
+    // The client is the first contact, with no label. Add a phone.
+    expect(find.text('Primary'), findsNothing);
     await tester.tap(find.text('Tap to add a phone number or email'));
     await tester.pumpAndSettle();
     await tester.enterText(
@@ -553,7 +670,6 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Save'));
     await tester.pumpAndSettle();
     expect(find.text('Pays'), findsOneWidget);
-    expect(find.text('Primary'), findsNothing);
 
     // Renaming updates the page and the list, but not to a name another
     // client has.
@@ -701,15 +817,12 @@ void main() {
     // A new client starts as New.
     await tester.tap(find.text('Add client'));
     await tester.pumpAndSettle();
-    await searchIn(tester, find.widgetWithText(TextField, 'Address'), 'elm');
-    await tester.tap(find.text('9 Elm St'));
-    await tester.pumpAndSettle();
+    await addNewClientAddress(tester, 'elm', '9 Elm St');
     await tester.enterText(
       find.widgetWithText(TextField, 'Client name'),
       'Jane',
     );
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-    await tester.pumpAndSettle();
+    await tapNewClientButton(tester, 'Save');
     await chooseStatus(tester, 'New (1)');
     await chooseStatus(tester, 'All clients (3)');
 

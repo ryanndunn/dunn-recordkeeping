@@ -10,7 +10,7 @@ Each step says who does it: **You**, or **Claude** (ask in the Claude app on thi
 > - **Build every update on this Mac.** Google sign-in on the phones only accepts apps built here, because it's tied to this Mac's Android signing key.
 > - **Install phone updates with Claude** (`adb install -r`), which keeps the phone's data. Never use `flutter install`: it erases the app's data.
 > - **Never paste keys in chat.** That includes the Stripe key and the Maps API key. Type them into the app's Settings.
-> - **Stripe keys must start with `rk_live_`** (a restricted key). Never use one that starts with `sk_`.
+> - **Stripe keys must start with `rk_live_`** (a secret key with custom permissions). Never use one that starts with `sk_`: that's full access.
 
 ---
 
@@ -41,8 +41,10 @@ Each step says who does it: **You**, or **Claude** (ask in the Claude app on thi
 
 - [ ] **6. Forms, owned by the business account**
   - [ ] **Policy forms:** one per rate, plus the payer and no-payer forms.
-  - [ ] **Leads form**
-  - [ ] **Dunn Club form**
+    - [x] Standard rate form, linked.
+    - [ ] Other rates, and the payer and no-payer forms: link them when a client needs one.
+  - [x] **Leads form**
+  - [x] **Dunn Club form**
 
   A form sends replies to one spreadsheet at a time. In Part 6, pointing a form at the app's spreadsheet sends new replies there. The old spreadsheet keeps the replies it already has.
 
@@ -50,12 +52,12 @@ Each step says who does it: **You**, or **Claude** (ask in the Claude app on thi
   - [ ] Pick the **shared calendar** sessions will go on.
   - [ ] In Google Calendar, open the consultation **appointment schedule → Booked appointment settings → Check calendar availability**. Tick the shared calendar, so consultation slots skip booked sessions.
 
-- [ ] **8. Stripe, live mode**
-  - [ ] Stripe → Developers → API keys → **Create restricted key**, named "Dunn Record Keeping".
+- [x] **8. Stripe, live mode**
+  - [x] Stripe → Developers → API keys → **Create secret key → Custom permissions** (Stripe's new name for a restricted key), named "Dunn Record Keeping". It starts with `rk_live_`.
     - **Read:** Checkout Sessions, PaymentIntents, Charges, Balance.
     - **Write:** Payment Links, Products, Prices.
     - Leave everything else at **None**.
-  - [ ] Keep the key somewhere private until step 15.
+  - [x] Keep the key somewhere private until step 15.
 
 ---
 
@@ -69,7 +71,7 @@ Each step says who does it: **You**, or **Claude** (ask in the Claude app on thi
   - Kept: the starting point, donation centers and Maps API key.
   - Reset to defaults: pricing, open hours and the sessions calendar. You set them again in step 16.
 
-- [ ] **10. This phone**
+- [x] **10. This phone**
   Do the same: **Switch account → Start fresh → Erase and switch → business account**. Then tap **refresh**.
 
 ---
@@ -115,16 +117,16 @@ Each step says who does it: **You**, or **Claude** (ask in the Claude app on thi
 
 Most of these sync to every device, so do them once, on a Mac.
 
-- [ ] **15. Stripe**
-  - [ ] **Settings → Stripe → Read payments from:** pick the trial's first day. Doing this before connecting means older payments are never read.
-  - [ ] **Connect Stripe**, then type in the `rk_live_` key.
+- [x] **15. Stripe**
+  - [x] **Settings → Stripe → Read payments from:** pick the trial's first day. Doing this before connecting means older payments are never read.
+  - [x] **Connect Stripe**, then type in the `rk_live_` key.
 
-- [ ] **16. Settings to check**
-  - [ ] **Starting point:** where drives start each day. One starting point is shared by every device.
-  - [ ] **Pricing:**
+- [x] **16. Settings to check**
+  - [x] **Starting point:** where drives start each day. One starting point is shared by every device.
+  - [x] **Pricing:**
     - Night & weekend surcharge: $10/hour after 5:00 PM.
     - Travel fee: from Parkville, free within 30 minutes.
-  - [ ] **Booking:**
+  - [x] **Booking:**
     - **Put sessions on:** the shared calendar.
     - **Open hours**
     - **Time to leave** and **Wrap up**
@@ -133,7 +135,7 @@ Most of these sync to every device, so do them once, on a Mac.
 - [ ] **17. Policy forms**
   **Settings → Policies forms** lists them. For each form, open it in Google Forms → **Responses → Link to Sheets → Select existing spreadsheet** → "Dunn Record Keeping - Business Records". Don't rename the "Form Responses" tabs Google adds.
 
-- [ ] **18. Leads and Dunn Club forms**
+- [x] **18. Leads and Dunn Club forms**
   Do the same **Link to Sheets** step. The **Leads** and **Club** tabs show how.
   - Old form replies show up as well.
   - On **Leads**, dismiss anyone you're no longer talking to.

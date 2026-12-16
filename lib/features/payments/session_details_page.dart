@@ -562,22 +562,23 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
         child: Text(text, style: muted),
       ),
     );
+    // On a phone each fact's name goes above it, so the value gets the
+    // whole width.
+    final narrow = isNarrow(context);
     Widget fact(
       String name,
       String value, {
       bool edited = false,
       _Field? edit,
       Widget? trailing,
-    }) => Padding(
-      padding: EdgeInsets.symmetric(
-        vertical: edit == null && trailing == null ? 3 : 0,
-      ),
-      child: Row(
-        crossAxisAlignment: edit == null && trailing == null
+    }) {
+      final plain = edit == null && trailing == null;
+      final row = Row(
+        crossAxisAlignment: plain
             ? CrossAxisAlignment.start
             : CrossAxisAlignment.center,
         children: [
-          label(name),
+          if (!narrow) label(name),
           Expanded(
             child: Text.rich(
               TextSpan(
@@ -601,8 +602,25 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
               onPressed: _editing == null ? () => _begin(edit, r) : null,
             ),
         ],
-      ),
-    );
+      );
+      if (narrow) {
+        return Padding(
+          padding: EdgeInsets.only(top: 6, bottom: plain ? 2 : 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(name, style: small),
+              row,
+            ],
+          ),
+        );
+      }
+      return Padding(
+        padding: EdgeInsets.symmetric(vertical: plain ? 3 : 0),
+        child: row,
+      );
+    }
+
     // The fact being changed: its editor, then Save / Cancel (and, once
     // changed, a way back to what was recorded).
     Widget editor(
@@ -1211,7 +1229,7 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
             if (price.hasTravelFee)
               fact(
                 'Travel fee',
-                '${price.extraMiles.toStringAsFixed(1)} extra mi each way = '
+                '${price.extraMinutes} min of driving = '
                     '${money(price.travelAmount)}'
                     '${price.travelOn ? '' : ' (taken off)'}',
                 trailing: Switch(
@@ -1396,9 +1414,11 @@ class _WhenCard extends StatelessWidget {
     );
     final end = booked.end;
     final away = booked.undated ? null : daysAway(booked.start, now);
+    // A smaller icon on a phone, leaving the day and time more room.
+    final narrow = isNarrow(context);
     return Container(
       margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      padding: EdgeInsets.fromLTRB(narrow ? 12 : 16, 12, 8, 12),
       decoration: BoxDecoration(
         color: colors.bg,
         borderRadius: BorderRadius.circular(12),
@@ -1407,10 +1427,10 @@ class _WhenCard extends StatelessWidget {
         children: [
           Icon(
             booked.undated ? Icons.event_busy_outlined : Icons.event_outlined,
-            size: 32,
+            size: narrow ? 24 : 32,
             color: colors.fg,
           ),
-          const SizedBox(width: 16),
+          SizedBox(width: narrow ? 12 : 16),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

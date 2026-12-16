@@ -24,12 +24,13 @@ import 'package:mileage_log/widgets/ledger_table.dart' show ledgerSortKey;
 
 const biz = BusinessSettings();
 
-TravelMeasure far(double extraMiles) => TravelMeasure(
+/// A drive [there] minutes out and [back] minutes home, 30 minutes free.
+TravelMeasure far(int there, int back) => TravelMeasure(
   from: BusinessSettings.defaultTravelFrom,
   to: '1 Far Rd',
-  minutes: 45,
+  minutes: there,
   miles: 30,
-  extraMiles: extraMiles,
+  backMinutes: back,
   freeMinutes: 30,
 );
 
@@ -89,26 +90,26 @@ void main() {
   });
 
   group('travel fee', () {
-    test('each extra mile is a minute at the rate, each way', () {
-      expect(travelFee(10, 75), 25);
+    test('minutes of driving at the hourly rate', () {
+      expect(travelFee(20, 75), 25);
       expect(travelFee(0, 75), 0);
     });
 
-    test('miles past the free drive time', () {
-      const steps = <RouteStep>[
-        (meters: 16093.44, seconds: 1200), // 10 miles, 20 min
-        (meters: 16093.44, seconds: 1200), // 10 miles, 20 min
-      ];
-      // 30 minutes in is halfway through the second step.
-      expect(milesPast(steps, 1800), 5);
-      expect(milesPast(steps, 3600), 0, reason: 'shorter than the limit');
-      expect(milesPast(steps, 0), 20);
+    test('the average drive there and back, less 30 minutes each way', () {
+      // 45 there and 55 back: 50 on average, 20 over each way.
+      expect(far(45, 55).extraMinutes, 40);
+      expect(travelFee(far(45, 55).extraMinutes, 75), 50);
+      // 25 there and 40 back: 32.5 on average, 2.5 over each way.
+      expect(far(25, 40).extraMinutes, 5);
+      expect(far(20, 30).extraMinutes, 0, reason: 'within 30 each way');
+      expect(far(30, 30).extraMinutes, 0);
     });
   });
 
   group('price of a session', () {
     final near = SavedAddress(id: 'c', name: 'Ann', address: '1 Near St');
-    final away = near.copyWith(travel: far(10));
+    // 35 there and 45 back: 20 minutes charged, $25 at $75.
+    final away = near.copyWith(travel: far(35, 45));
 
     test('hours at the rate on a weekday morning', () {
       final e = upcoming(DateTime(2026, 12, 2, 9), const Duration(hours: 3));
@@ -120,7 +121,7 @@ void main() {
     });
 
     test('with the surcharge and the travel fee', () {
-      // Saturday 9 to noon, 10 extra miles each way at $75.
+      // Saturday 9 to noon, 20 minutes of driving at $75.
       final e = upcoming(DateTime(2026, 12, 5, 9), const Duration(hours: 3));
       final p = priceOf(away, e, biz)!;
       expect(p.surcharge, 30);
@@ -395,10 +396,24 @@ void main() {
   test('travel is measured again when the address or settings change', () {
     final c = SavedAddress(id: 'c', name: 'Ann', address: '1 Far Rd');
     expect(needsTravelMeasure(c, 'Parkville, MD', 30), isTrue);
-    final measured = c.copyWith(travel: far(4));
+    final measured = c.copyWith(travel: far(40, 40));
     expect(needsTravelMeasure(measured, 'Parkville, MD', 30), isFalse);
     expect(needsTravelMeasure(measured, 'Towson, MD', 30), isTrue);
     expect(needsTravelMeasure(measured, 'Parkville, MD', 20), isTrue);
+    // Measured before drives back were: measured again.
+    final oneWay = TravelMeasure.fromJson({
+      'from': 'Parkville, MD',
+      'to': '1 Far Rd',
+      'minutes': 40,
+      'miles': 25,
+      'extraMiles': 5,
+      'free': 30,
+    });
+    expect(oneWay.backMinutes, isNull);
+    expect(
+      needsTravelMeasure(c.copyWith(travel: oneWay), 'Parkville, MD', 30),
+      isTrue,
+    );
     expect(
       needsTravelMeasure(
         measured.copyWith(address: '2 New St'),
@@ -415,7 +430,7 @@ void main() {
         to: '9 St',
         minutes: 40,
         miles: 25,
-        extraMiles: 5,
+        backMinutes: 50,
         freeMinutes: 30,
       ),
     );
@@ -423,8 +438,8 @@ void main() {
     expect(
       ClientLocation.fromJson(
         jsonDecode(jsonEncode(lm.toJson())) as Map<String, dynamic>,
-      ).travel?.extraMiles,
-      5,
+      ).travel?.extraMinutes,
+      30,
     );
   });
 
@@ -726,21 +741,22 @@ void main() {
     });
 
     test('the travel fee is charged on the farthest address it goes to', () {
-      TravelMeasure to(String address, double miles, double extra) =>
+      TravelMeasure to(String address, double miles, int there, int back) =>
           TravelMeasure(
             from: BusinessSettings.defaultTravelFrom,
             to: address,
-            minutes: 40,
+            minutes: there,
             miles: miles,
-            extraMiles: extra,
+            backMinutes: back,
             freeMinutes: 30,
           );
       final measured = client.copyWith(
         hourlyRate: 75,
-        travel: to(client.address, 20, 2),
+        // 4 minutes charged, and 20 at the storage unit.
+        travel: to(client.address, 20, 31, 33),
         locations: [
           client.locations.single.copyWith(
-            travel: to('9 Store Way, Towson, MD', 35, 10),
+            travel: to('9 Store Way, Towson, MD', 35, 38, 42),
           ),
         ],
       );
@@ -759,10 +775,10 @@ void main() {
       }
 
       final biz = BusinessSettings();
-      expect(priceOf(measured, going(const []), biz)!.extraMiles, 2);
-      expect(priceOf(measured, going(const ['', 'l']), biz)!.extraMiles, 10);
+      expect(priceOf(measured, going(const []), biz)!.extraMinutes, 4);
+      expect(priceOf(measured, going(const ['', 'l']), biz)!.extraMinutes, 20);
       expect(priceOf(measured, going(const ['', 'l']), biz)!.travel, 25);
-      expect(priceOf(measured, going(const ['l']), biz)!.extraMiles, 10);
+      expect(priceOf(measured, going(const ['l']), biz)!.extraMinutes, 20);
       expect(
         measured.farthestOf(going(const ['', 'l']).scheduled)!.stop?.label,
         'Storage unit',

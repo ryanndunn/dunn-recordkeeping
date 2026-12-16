@@ -9,6 +9,7 @@ import '../../services/club.dart';
 import '../../state/club_provider.dart';
 import '../../state/providers.dart';
 import '../../widgets/client_dialog.dart' show looksLikeEmail;
+import '../../widgets/page_body.dart';
 import '../../widgets/payment_fields.dart';
 import '../clients/client_status.dart';
 import '../payments/payments_screen.dart' show money;
@@ -462,15 +463,15 @@ class _SeatDialogState extends ConsumerState<_SeatDialog> {
                 segments: [
                   ButtonSegment(
                     value: ClubStatus.paid,
-                    label: Text('Paid ${money(clubPrice)}'),
+                    label: SegmentLabel('Paid ${money(clubPrice)}'),
                   ),
                   const ButtonSegment(
                     value: ClubStatus.free,
-                    label: Text('Free'),
+                    label: SegmentLabel('Free'),
                   ),
                   const ButtonSegment(
                     value: ClubStatus.unpaid,
-                    label: Text('Not paid'),
+                    label: SegmentLabel('Not paid'),
                   ),
                 ],
                 selected: {_status},

@@ -199,15 +199,17 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
                 segments: [
                   ButtonSegment(
                     value: _View.sessions,
-                    label: Text('Sessions (${toBill.length + billed.length})'),
+                    label: SegmentLabel(
+                      'Sessions (${toBill.length + billed.length})',
+                    ),
                   ),
                   ButtonSegment(
                     value: _View.payments,
-                    label: Text('Payments (${payments.length})'),
+                    label: SegmentLabel('Payments (${payments.length})'),
                   ),
                   ButtonSegment(
                     value: _View.expenses,
-                    label: Text('Expenses (${spent.length})'),
+                    label: SegmentLabel('Expenses (${spent.length})'),
                   ),
                 ],
                 selected: {_view},

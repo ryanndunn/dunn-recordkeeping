@@ -7,6 +7,7 @@ import '../../services/jobs.dart' show formatHours;
 import '../../services/pricing.dart';
 import '../../state/providers.dart';
 import '../../widgets/ledger_table.dart' show money;
+import '../../widgets/page_body.dart';
 import '../../widgets/payment_fields.dart' show parseAmount;
 import '../clients/client_status.dart';
 
@@ -169,8 +170,11 @@ class _ExtraBillState extends ConsumerState<ExtraBillDialog> {
               const SizedBox(height: 12),
               SegmentedButton<bool>(
                 segments: const [
-                  ButtonSegment(value: true, label: Text('By time')),
-                  ButtonSegment(value: false, label: Text('Set amount')),
+                  ButtonSegment(value: true, label: SegmentLabel('By time')),
+                  ButtonSegment(
+                    value: false,
+                    label: SegmentLabel('Set amount'),
+                  ),
                 ],
                 selected: {_byTime},
                 showSelectedIcon: false,

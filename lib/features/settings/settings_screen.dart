@@ -313,6 +313,8 @@ class _GoogleAccountSection extends ConsumerWidget {
       settingsProvider.select((s) => s.spreadsheetId),
     );
     final scheme = Theme.of(context).colorScheme;
+    // On a phone, buttons go under the text rather than beside it.
+    final narrow = isNarrow(context);
 
     String syncedText() {
       final at = sync.lastSynced;
@@ -362,15 +364,29 @@ class _GoogleAccountSection extends ConsumerWidget {
             ListTile(
               leading: const Icon(Icons.account_circle_outlined),
               title: const Text('Sign in with Google'),
-              subtitle: const Text(
-                'Keeps your clients, payments and settings the same on your '
-                'phone and Mac, and keeps your business records spreadsheet '
-                'up to date.',
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Keeps your clients, payments and settings the same on '
+                    'your phone and Mac, and keeps your business records '
+                    'spreadsheet up to date.',
+                  ),
+                  if (narrow) ...[
+                    const SizedBox(height: 8),
+                    FilledButton(
+                      onPressed: notifier.signIn,
+                      child: const Text('Sign in'),
+                    ),
+                  ],
+                ],
               ),
-              trailing: FilledButton(
-                onPressed: notifier.signIn,
-                child: const Text('Sign in'),
-              ),
+              trailing: narrow
+                  ? null
+                  : FilledButton(
+                      onPressed: notifier.signIn,
+                      child: const Text('Sign in'),
+                    ),
             ),
             if (sync.message != null)
               Padding(
@@ -398,11 +414,26 @@ class _GoogleAccountSection extends ConsumerWidget {
               ListTile(
                 leading: Icon(Icons.sync_problem, color: scheme.error),
                 title: Text(sync.email ?? 'Google account'),
-                subtitle: Text(sync.message ?? ''),
-                trailing: FilledButton(
-                  onPressed: notifier.signIn,
-                  child: const Text('Sign in again'),
-                ),
+                // On a phone the button goes under the message.
+                subtitle: narrow
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(sync.message ?? ''),
+                          const SizedBox(height: 8),
+                          FilledButton(
+                            onPressed: notifier.signIn,
+                            child: const Text('Sign in again'),
+                          ),
+                        ],
+                      )
+                    : Text(sync.message ?? ''),
+                trailing: narrow
+                    ? null
+                    : FilledButton(
+                        onPressed: notifier.signIn,
+                        child: const Text('Sign in again'),
+                      ),
               ),
               if (hasData) switchButton,
             ],
@@ -414,11 +445,26 @@ class _GoogleAccountSection extends ConsumerWidget {
               ListTile(
                 leading: Icon(Icons.error_outline, color: scheme.error),
                 title: const Text('Sign-in didn\'t work'),
-                subtitle: Text(sync.message ?? ''),
-                trailing: FilledButton(
-                  onPressed: notifier.signIn,
-                  child: const Text('Try again'),
-                ),
+                // On a phone the button goes under the message.
+                subtitle: narrow
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(sync.message ?? ''),
+                          const SizedBox(height: 8),
+                          FilledButton(
+                            onPressed: notifier.signIn,
+                            child: const Text('Try again'),
+                          ),
+                        ],
+                      )
+                    : Text(sync.message ?? ''),
+                trailing: narrow
+                    ? null
+                    : FilledButton(
+                        onPressed: notifier.signIn,
+                        child: const Text('Try again'),
+                      ),
               ),
               if (hasData) switchButton,
             ],
@@ -441,7 +487,9 @@ class _GoogleAccountSection extends ConsumerWidget {
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Row(
+              // At both ends; on a phone, on two lines.
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
                 children: [
                   if (spreadsheetId != null)
                     TextButton.icon(
@@ -453,14 +501,18 @@ class _GoogleAccountSection extends ConsumerWidget {
                         ),
                       ),
                     ),
-                  const Spacer(),
-                  TextButton(
-                    onPressed: switchAccount,
-                    child: const Text('Switch account'),
-                  ),
-                  TextButton(
-                    onPressed: notifier.signOut,
-                    child: const Text('Sign out'),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton(
+                        onPressed: switchAccount,
+                        child: const Text('Switch account'),
+                      ),
+                      TextButton(
+                        onPressed: notifier.signOut,
+                        child: const Text('Sign out'),
+                      ),
+                    ],
                   ),
                 ],
               ),

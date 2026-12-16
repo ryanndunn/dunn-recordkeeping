@@ -474,23 +474,36 @@ class _OpenHoursDialogState extends State<_OpenHoursDialog> {
                         }),
                       ),
                     ),
-                    if (_hours[day] case final h?) ...[
-                      TextButton(
-                        onPressed: () => _pick(day, start: true),
-                        child: Text(clockOf(h.start)),
-                      ),
-                      const Text('–'),
-                      TextButton(
-                        onPressed: () => _pick(day, start: false),
-                        child: Text(clockOf(h.end)),
-                      ),
-                      if (h.end <= h.start)
-                        Icon(
-                          Icons.error_outline,
-                          size: 18,
-                          color: theme.colorScheme.error,
+                    if (_hours[day] case final h?)
+                      // Shrinks a little rather than running off a narrow
+                      // phone.
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TextButton(
+                                onPressed: () => _pick(day, start: true),
+                                child: Text(clockOf(h.start)),
+                              ),
+                              const Text('–'),
+                              TextButton(
+                                onPressed: () => _pick(day, start: false),
+                                child: Text(clockOf(h.end)),
+                              ),
+                              if (h.end <= h.start)
+                                Icon(
+                                  Icons.error_outline,
+                                  size: 18,
+                                  color: theme.colorScheme.error,
+                                ),
+                            ],
+                          ),
                         ),
-                    ] else
+                      )
+                    else
                       Text(
                         'Closed',
                         style: TextStyle(

@@ -29,14 +29,15 @@ bool needsLocationMeasure(
 bool _stale(String to, TravelMeasure? t, String from, int freeMinutes) {
   if (to.trim().isEmpty || from.trim().isEmpty) return false;
   return t == null ||
+      t.backMinutes == null ||
       t.from != from ||
       t.to != to ||
       t.freeMinutes != freeMinutes;
 }
 
-/// Measures each client's drive from the travel fee's starting point (the
-/// minutes, and the miles past the free drive time) and keeps it on the
-/// client, for the travel fee. Runs when the app starts and whenever
+/// Measures each client's drives to and from the travel fee's starting
+/// point (minutes there and back, and miles) and keeps them on the client,
+/// for the travel fee. Runs when the app starts and whenever
 /// addresses or the travel settings change; only drives not measured yet
 /// are asked of Google.
 class TravelMeasures {
@@ -102,17 +103,15 @@ class TravelMeasures {
       }
       final address = l?.address ?? c.address;
       try {
-        final m = await measurer.measure(
-          start,
-          c.placeAt(l),
-          freeSeconds: free * 60,
-        );
+        // There and back: the fee is on the average of the two.
+        final there = await measurer.measure(start, c.placeAt(l));
+        final back = await measurer.measure(c.placeAt(l), start);
         final travel = TravelMeasure(
           from: from,
           to: address,
-          minutes: m.minutes,
-          miles: m.miles,
-          extraMiles: m.extraMiles,
+          minutes: there.minutes,
+          miles: there.miles,
+          backMinutes: back.minutes,
           freeMinutes: free,
         );
         // Saved onto the client as it is now, if the address is the same.

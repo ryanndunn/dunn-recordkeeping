@@ -106,15 +106,10 @@ class _LogTripScreenState extends ConsumerState<LogTripScreen> {
           saveLabel: 'Save & log',
         );
         if (!mounted || input == null) return;
-        final created = await ref
-            .read(addressesProvider.notifier)
-            .add(
-              name: input.name,
-              place: input.place,
-              email: input.email,
-              phone: input.phone,
-              contactName: input.contactName,
-            );
+        final created = await addClient(
+          ref.read(addressesProvider.notifier),
+          input,
+        );
         await _logTo(created.toPlace());
     }
   }

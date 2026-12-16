@@ -111,10 +111,11 @@ class StatusPill extends StatelessWidget {
             Icon(icon, size: large ? 16 : 14, color: colors.fg),
             const SizedBox(width: 4),
           ],
+          // Wraps rather than cutting off a date on a narrow screen.
           Flexible(
             child: Text(
               label,
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: style,
             ),

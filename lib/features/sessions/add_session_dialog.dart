@@ -348,8 +348,8 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                     onChanged: (v) => setState(() => _travelFee = v),
                     title: Text('Travel fee: ${money(price.travelAmount)}'),
                     subtitle: Text(
-                      '${price.extraMiles.toStringAsFixed(1)} extra miles '
-                      'each way${_farthest(client)}',
+                      '${price.extraMinutes} min of driving'
+                      '${_farthest(client)}',
                     ),
                   ),
                 Text(
