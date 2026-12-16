@@ -645,6 +645,32 @@ class _ApiKeyDialogState extends State<_ApiKeyDialog> {
     Navigator.pop(context, _KeyResult(key));
   }
 
+  /// Asks first: without the key, addresses can't be searched and drives
+  /// can't be measured, on every device.
+  Future<void> _remove() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove the Google Maps key?'),
+        content: const Text(
+          'Address search and drive measuring stop on every device until '
+          'a key is added again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove key'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) Navigator.pop(context, const _KeyResult(null));
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
@@ -664,10 +690,7 @@ class _ApiKeyDialogState extends State<_ApiKeyDialog> {
       ),
       actions: [
         if (widget.hasKey)
-          TextButton(
-            onPressed: () => Navigator.pop(context, const _KeyResult(null)),
-            child: const Text('Remove key'),
-          ),
+          TextButton(onPressed: _remove, child: const Text('Remove key')),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Cancel'),

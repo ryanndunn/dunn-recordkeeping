@@ -327,23 +327,28 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                                             now: now,
                                             onTap: () =>
                                                 _openClient(context, c),
-                                            onCall: c.phone.isEmpty
+                                            // Asks who, if several can be.
+                                            onCall:
+                                                reachable(
+                                                  c,
+                                                  ReachBy.call,
+                                                ).isEmpty
                                                 ? null
-                                                : () => openClientLink(
+                                                : () => reachClient(
                                                     context,
-                                                    Uri(
-                                                      scheme: 'tel',
-                                                      path: c.phone,
-                                                    ),
+                                                    c,
+                                                    ReachBy.call,
                                                   ),
-                                            onEmail: c.email.isEmpty
+                                            onEmail:
+                                                reachable(
+                                                  c,
+                                                  ReachBy.email,
+                                                ).isEmpty
                                                 ? null
-                                                : () => openClientLink(
+                                                : () => reachClient(
                                                     context,
-                                                    Uri(
-                                                      scheme: 'mailto',
-                                                      path: c.email,
-                                                    ),
+                                                    c,
+                                                    ReachBy.email,
                                                   ),
                                           ),
                                         ),

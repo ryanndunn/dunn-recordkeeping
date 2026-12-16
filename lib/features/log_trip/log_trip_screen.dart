@@ -177,6 +177,28 @@ class _LogTripScreenState extends ConsumerState<LogTripScreen> {
         .setHome(input.place.relabel(input.name));
   }
 
+  Future<bool> _confirmDeleteTrip(Trip trip) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Delete the trip to ${trip.to.label}?'),
+          content: const Text(
+            'It comes off the mileage log. You can undo it straight after.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Delete'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
   Future<void> _deleteTrip(Trip trip) async {
     await ref.read(tripsProvider.notifier).remove(trip.id);
     if (!mounted) return;
@@ -341,6 +363,7 @@ class _LogTripScreenState extends ConsumerState<LogTripScreen> {
                 color: Theme.of(context).colorScheme.errorContainer,
                 child: const Icon(Icons.delete_outline),
               ),
+              confirmDismiss: (_) => _confirmDeleteTrip(trip),
               onDismissed: (_) => _deleteTrip(trip),
               child: ListTile(
                 title: Text('${trip.from.label} → ${trip.to.label}'),

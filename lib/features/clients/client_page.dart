@@ -47,6 +47,113 @@ Future<void> openClientLink(BuildContext context, Uri uri) async {
 
 const _uuid = Uuid();
 
+/// How to reach someone.
+enum ReachBy {
+  call('Call', Icons.phone),
+  text('Text', Icons.sms_outlined),
+  email('Email', Icons.email_outlined);
+
+  const ReachBy(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+/// The client's contacts who can be reached [by] (with a phone number, or
+/// an email address).
+List<ClientContact> reachable(SavedAddress client, ReachBy by) => [
+  for (final p in client.everyone)
+    if ((by == ReachBy.email ? p.email : p.phone).trim().isNotEmpty) p,
+];
+
+Uri reachUri(ClientContact p, ReachBy by) => switch (by) {
+  ReachBy.call => Uri(scheme: 'tel', path: p.phone.trim()),
+  ReachBy.text => Uri(scheme: 'sms', path: p.phone.trim()),
+  ReachBy.email => Uri(scheme: 'mailto', path: p.email.trim()),
+};
+
+/// Calls, texts or emails one of [client]'s contacts: the only one who
+/// can be, or a choice of them.
+Future<void> reachClient(
+  BuildContext context,
+  SavedAddress client,
+  ReachBy by,
+) async {
+  final people = reachable(client, by);
+  if (people.isEmpty) return;
+  final p = people.length == 1
+      ? people.single
+      : await _choose<ClientContact>(
+          context,
+          title: '${by.label} who?',
+          options: [
+            for (final p in people)
+              (
+                value: p,
+                icon: by.icon,
+                title: p.label.isEmpty ? p.name : '${p.name} · ${p.label}',
+                subtitle: by == ReachBy.email ? p.email : p.phone,
+              ),
+          ],
+        );
+  if (p == null || !context.mounted) return;
+  await openClientLink(context, reachUri(p, by));
+}
+
+/// Directions to [client]'s only address, or a choice of them.
+Future<void> directionsToClient(
+  BuildContext context,
+  SavedAddress client,
+) async {
+  final all = client.allAddresses;
+  final l = all.length == 1
+      ? all.single
+      : await _choose<ClientLocation>(
+          context,
+          title: 'Directions to which address?',
+          options: [
+            for (final l in all)
+              (
+                value: l,
+                icon: Icons.directions_outlined,
+                title: addressTitle(l),
+                subtitle: l.address,
+              ),
+          ],
+        );
+  if (l == null || !context.mounted) return;
+  await openClientLink(context, directionsUri(l.address, l.placeId));
+}
+
+/// A list to pick one of [options] from, sliding up from the bottom.
+Future<T?> _choose<T>(
+  BuildContext context, {
+  required String title,
+  required List<({T value, IconData icon, String title, String subtitle})>
+  options,
+}) => showModalBottomSheet<T>(
+  context: context,
+  showDragHandle: true,
+  isScrollControlled: true,
+  builder: (context) => SafeArea(
+    child: ListView(
+      shrinkWrap: true,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+          child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+        ),
+        for (final o in options)
+          ListTile(
+            leading: Icon(o.icon),
+            title: Text(o.title),
+            subtitle: Text(o.subtitle),
+            onTap: () => Navigator.pop(context, o.value),
+          ),
+      ],
+    ),
+  ),
+);
+
 /// Directions to [address]. On Android this offers every navigation app
 /// (Google Maps, Waze, …); elsewhere it opens Google Maps in the browser.
 Uri directionsUri(String address, String? placeId) {
@@ -784,33 +891,6 @@ class _ContactButtons extends StatelessWidget {
   const _ContactButtons({required this.client});
   final SavedAddress client;
 
-  /// Directions to the only address, or a choice of them.
-  Future<void> _directions(BuildContext context) async {
-    final all = client.allAddresses;
-    final l = all.length == 1
-        ? all.single
-        : await showModalBottomSheet<ClientLocation>(
-            context: context,
-            showDragHandle: true,
-            builder: (context) => SafeArea(
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  for (final l in all)
-                    ListTile(
-                      leading: const Icon(Icons.directions_outlined),
-                      title: Text(addressTitle(l)),
-                      subtitle: Text(l.address),
-                      onTap: () => Navigator.pop(context, l),
-                    ),
-                ],
-              ),
-            ),
-          );
-    if (l == null || !context.mounted) return;
-    await openClientLink(context, directionsUri(l.address, l.placeId));
-  }
-
   @override
   Widget build(BuildContext context) {
     final c = client;
@@ -849,26 +929,21 @@ class _ContactButtons extends StatelessWidget {
     );
     return Row(
       children: [
-        button(
-          Icons.phone,
-          'Call',
-          c.phone.isEmpty ? null : Uri(scheme: 'tel', path: c.phone),
-        ),
-        button(
-          Icons.sms_outlined,
-          'Text',
-          c.phone.isEmpty ? null : Uri(scheme: 'sms', path: c.phone),
-        ),
-        button(
-          Icons.email_outlined,
-          'Email',
-          c.email.isEmpty ? null : Uri(scheme: 'mailto', path: c.email),
-        ),
+        // With several contacts or addresses, each asks which.
+        for (final by in ReachBy.values)
+          button(
+            by.icon,
+            by.label,
+            null,
+            onPressed: reachable(c, by).isEmpty
+                ? null
+                : () => reachClient(context, c, by),
+          ),
         button(
           Icons.directions_outlined,
           'Directions',
           null,
-          onPressed: () => _directions(context),
+          onPressed: () => directionsToClient(context, c),
         ),
       ],
     );

@@ -425,6 +425,88 @@ void main() {
     expect(saved.defaultPayer.name, 'Dana Smith');
   });
 
+  testWidgets('call, text, email and directions ask which contact or '
+      'address when there are several', (tester) async {
+    tester.view.physicalSize = const Size(420, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpApp(tester, {
+      'settings_v1': jsonEncode({'home': _home.toJson()}),
+      'addresses_v1': jsonEncode([
+        {
+          'id': 'c',
+          'name': 'The Smiths',
+          'address': _clinicGoogle.address,
+          'placeId': 'clinic',
+          'addressLabel': 'Home',
+          'phone': '555-0100',
+          'contactName': 'Sam Smith',
+          'locations': [
+            {'id': 'l', 'label': 'Storage unit', 'address': _elm.address},
+          ],
+          'contacts': [
+            {
+              'id': 'p',
+              'name': 'Dana Smith',
+              'label': 'Daughter',
+              'phone': '555-0199',
+              'email': 'dana@example.com',
+            },
+          ],
+        },
+      ]),
+    }, openLogTrip: false);
+    await tester.tap(find.text('The Smiths'));
+    await tester.pumpAndSettle();
+    FilledButton action(String label) => tester.widget<FilledButton>(
+      find.ancestor(of: find.text(label), matching: find.byType(FilledButton)),
+    );
+
+    // Two people have phones: Call asks who.
+    await tester.tap(find.text('Call'));
+    await tester.pumpAndSettle();
+    expect(find.text('Call who?'), findsOneWidget);
+    expect(find.text('Sam Smith'), findsWidgets);
+    expect(find.text('Dana Smith · Daughter'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('Call who?'), findsNothing);
+
+    // Only Dana has an email: Email goes straight to her, no question.
+    expect(action('Email').onPressed, isNotNull);
+    await tester.tap(find.text('Email'));
+    await tester.pumpAndSettle();
+    expect(find.text('Email who?'), findsNothing);
+
+    // Two addresses: Directions asks which.
+    await tester.tap(find.text('Directions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Directions to which address?'), findsOneWidget);
+    expect(find.text('Storage unit'), findsWidgets);
+  });
+
+  testWidgets('swiping a trip away asks first', (tester) async {
+    await pumpApp(tester, _savedPrefs);
+    await search(tester, 'clin');
+    await tester.tap(find.text('Clinic'));
+    await tester.pumpAndSettle();
+    final trip = find.text('Home → Clinic');
+    expect(trip, findsOneWidget);
+
+    await tester.drag(trip, const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete the trip to Clinic?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Home → Clinic'), findsOneWidget);
+
+    await tester.drag(find.text('Home → Clinic'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Home → Clinic'), findsNothing);
+  });
+
   testWidgets('with a key, trips log Google miles with no estimate tag', (
     tester,
   ) async {
