@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mileage_log/app.dart';
+import 'package:mileage_log/features/clients/client_page.dart' show YesNoChoice;
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:http/http.dart' as http;
 import 'package:mileage_log/services/google_account.dart';
@@ -181,13 +182,15 @@ Future<void> addNewClientAddress(
 }
 
 /// In the new-client form: opens a new contact, fills in what's given and
-/// ticks [tick] (checkbox titles), then adds it unless [add] is false.
+/// ticks [tick] (checkbox titles), answers Yes to [yes] (keys of yes or
+/// no questions, e.g. "taxReceipt"), then adds it unless [add] is false.
 Future<void> addNewClientContact(
   WidgetTester tester, {
   String? name,
   String? phone,
   String? email,
   List<String> tick = const [],
+  List<String> yes = const [],
   bool add = true,
 }) async {
   await tester.ensureVisible(find.text('Add a contact'));
@@ -215,6 +218,12 @@ Future<void> addNewClientContact(
     final box = find.widgetWithText(CheckboxListTile, t).last;
     await tester.ensureVisible(box);
     await tester.tap(box);
+    await tester.pumpAndSettle();
+  }
+  for (final k in yes) {
+    final option = find.byKey(Key('$k-yes')).last;
+    await tester.ensureVisible(option);
+    await tester.tap(option);
     await tester.pumpAndSettle();
   }
   if (add) await tapNewClientButton(tester, 'Add');
@@ -398,11 +407,12 @@ void main() {
     await addNewClientContact(
       tester,
       name: 'Sam Smith',
-      tick: ['Pays', 'Needs tax receipts'],
+      tick: ['Pays'],
+      yes: ['taxReceipt'],
     );
     await addNewClientContact(tester, name: 'Dana Smith', tick: ['Pays']);
     expect(find.text('Sam Smith'), findsOneWidget);
-    expect(find.text('Needs tax receipts'), findsOneWidget);
+    expect(find.text('Tax receipts: Yes · Photos: Not marked'), findsOneWidget);
 
     await tapNewClientButton(tester, 'Save');
 
@@ -548,6 +558,112 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Add session'));
     await tester.pumpAndSettle();
     expect(find.text('Alex & Sam'), findsWidgets);
+  });
+
+  testWidgets('a travel fee can be typed in when adding a session, and '
+      'changed on it until it\'s billed', (tester) async {
+    tester.view.physicalSize = const Size(900, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpApp(tester, _savedPrefs, openLogTrip: false);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    await openClientsTab(tester);
+    await tester.tap(find.text('Clinic'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+
+    String total() =>
+        tester.widget<Text>(find.textContaining(RegExp(r'^Total '))).data!;
+    final before = total();
+    await tester.enterText(find.byKey(const Key('addSessionTravel')), 'abc');
+    await tester.pumpAndSettle();
+    expect(find.text('Enter an amount, like 25'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Add session'),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.enterText(find.byKey(const Key('addSessionTravel')), '40');
+    await tester.pumpAndSettle();
+    final after = total();
+    double dollars(String t) =>
+        double.parse(t.replaceAll(RegExp(r'[^0-9.]'), ''));
+    expect(dollars(after) - dollars(before), 40);
+    await tester.tap(find.widgetWithText(FilledButton, 'Add session'));
+    await tester.pumpAndSettle();
+
+    // On the session: the fee typed in, and it can be changed.
+    await tester.scrollUntilVisible(
+      find.text('Send pre-pay link'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Need to bill').first);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(r'$40.00  (edited)', findRichText: true),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Edit travel fee'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Travel fee'), '15');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(r'$15.00  (edited)', findRichText: true),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a yes or no can be unmarked, and warns when it isn\'t what '
+      'the policy doc says', (tester) async {
+    bool? value;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => YesNoChoice(
+              key: const Key('photos'),
+              title: 'OK to take and post photos',
+              value: value,
+              policySays: true,
+              onChanged: (v) => setState(() => value = v),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(value, isNull, reason: 'nothing marked to start');
+    expect(find.text('Clear'), findsNothing);
+    expect(
+      find.text('Not marked, but the signed policy doc says Yes.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('photos-yes')));
+    await tester.pumpAndSettle();
+    expect(value, isTrue);
+    expect(find.textContaining('policy doc'), findsNothing);
+    await tester.tap(find.text('No'));
+    await tester.pumpAndSettle();
+    expect(value, isFalse);
+    expect(
+      find.text('This goes against the signed policy doc, which says Yes.'),
+      findsOneWidget,
+    );
+    // Tapping the picked one again unmarks it; so does Clear.
+    await tester.tap(find.byType(Radio<bool>).last);
+    await tester.pumpAndSettle();
+    expect(value, isNull);
+    await tester.tap(find.text('Yes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(value, isNull);
   });
 
   testWidgets('swiping a trip away asks first', (tester) async {
@@ -785,6 +901,16 @@ void main() {
     expect(action('Call').onPressed, isNull);
     expect(action('Directions').onPressed, isNotNull);
 
+    // The contact editor's Save, centered clear of the Add session button.
+    Future<void> tapSave() async {
+      await Scrollable.ensureVisible(
+        tester.element(find.widgetWithText(FilledButton, 'Save')),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    }
+
     // The client is the first contact, with no label. Add a phone.
     expect(find.text('Primary'), findsNothing);
     await tester.tap(find.text('Tap to add a phone number or email'));
@@ -793,9 +919,14 @@ void main() {
       find.widgetWithText(TextField, 'Phone (optional)'),
       '555-0100',
     );
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tapSave();
     await tester.pumpAndSettle();
     expect(find.text('555-0100'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Call'),
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(action('Call').onPressed, isNotNull);
 
     // A bad email is refused, and the label can be changed.
@@ -806,7 +937,7 @@ void main() {
       find.widgetWithText(TextField, 'Email (optional)'),
       'nope',
     );
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tapSave();
     await tester.pumpAndSettle();
     expect(find.text('Check the email address'), findsOneWidget);
     await tester.enterText(
@@ -814,12 +945,17 @@ void main() {
       '',
     );
     await tester.tap(find.widgetWithText(ActionChip, 'Pays'));
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tapSave();
     await tester.pumpAndSettle();
     expect(find.text('Pays'), findsOneWidget);
 
     // Renaming updates the page and the list, but not to a name another
     // client has.
+    await tester.scrollUntilVisible(
+      find.byTooltip('Edit name'),
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.byTooltip('Edit name'));
     await tester.pumpAndSettle();
     await tester.enterText(

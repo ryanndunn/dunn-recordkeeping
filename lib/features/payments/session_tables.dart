@@ -82,7 +82,11 @@ class SessionTables extends StatelessWidget {
   }
 
   static String _taxReceipt(SessionRow r) =>
-      payerOf(r.client, r.session).taxReceipt ? 'Yes' : 'No';
+      switch (payerOf(r.client, r.session).taxReceipt) {
+        true => 'Yes',
+        false => 'No',
+        null => 'Not marked',
+      };
 
   Widget? _sendButton(SessionRow r) {
     if (r.status == BillingStatus.paid) return null;
@@ -192,7 +196,8 @@ class SessionTables extends StatelessWidget {
                       if (team.isNotEmpty) _team(r),
                     ],
                     onTap: () => onTap(r),
-                    onName: byClient == null ? null : () => byClient(r),
+                    // The client cell has its own links.
+                    onName: null,
                     action:
                         r.session.state == ClientJobState.inProgress ||
                             (r.session.state == ClientJobState.upcoming &&
@@ -220,6 +225,12 @@ class SessionTables extends StatelessWidget {
                             )
                           : StatusPill.progress(context, r.session.progress),
                       2: StatusPill.billing(context, r.status),
+                      if (byClient != null)
+                        3: _ClientCell(
+                          name: r.client.name,
+                          onEditClient: () => byClient(r),
+                          onEditSession: () => onTap(r),
+                        ),
                       (byClient != null ? 4 : 3): _AddressLink(
                         r.client.name,
                         sessionPlaces(r.client, r.session),
@@ -298,6 +309,54 @@ class _AddressLink extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The client's name, with small "Edit client" and "Edit session" links
+/// under it.
+class _ClientCell extends StatelessWidget {
+  const _ClientCell({
+    required this.name,
+    required this.onEditClient,
+    required this.onEditSession,
+  });
+
+  final String name;
+  final VoidCallback onEditClient;
+  final VoidCallback onEditSession;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    Widget link(String label, VoidCallback onTap) => InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(4),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Text(
+          label,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.primary,
+            decoration: TextDecoration.underline,
+            decorationColor: theme.colorScheme.primary.withValues(alpha: 0.5),
+          ),
+        ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(name),
+        Wrap(
+          spacing: 12,
+          children: [
+            link('Edit client', onEditClient),
+            link('Edit session', onEditSession),
+          ],
+        ),
+      ],
     );
   }
 }

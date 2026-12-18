@@ -18,7 +18,7 @@ import '../../services/client_jobs.dart';
 import '../../services/pricing.dart' show travelFee;
 import '../../services/client_list.dart' show clientNamed, nameTakenMessage;
 import '../../services/people_match.dart' show emailOwner, emailTakenMessage;
-import '../../services/policy_forms.dart' show PolicyProgress;
+import '../../services/policy_forms.dart' show PolicyChoices, PolicyProgress;
 import '../../state/money_provider.dart';
 import '../../state/policy_forms_provider.dart';
 import '../payments/send_bill_dialog.dart';
@@ -538,7 +538,7 @@ class _ClientDetails extends ConsumerWidget {
         if (!signed) ...[const SizedBox(height: 24), ...policyDoc],
         const SizedBox(height: 24),
         _SectionTitle('Notes'),
-        _NotesField(
+        NotesField(
           initial: c.notes,
           onSave: (v) => save((x) => x.copyWith(notes: v)),
         ),
@@ -555,6 +555,7 @@ class _ClientDetails extends ConsumerWidget {
                 key: ValueKey('contact-primary-${c.id}'),
                 contact: c.primaryContact,
                 policyNote: policyNote(null),
+                policySays: progress.choicesOf(null),
                 onSave: (updated) async {
                   await save(
                     (x) => x.copyWith(
@@ -567,6 +568,9 @@ class _ClientDetails extends ConsumerWidget {
                       primaryPayment: updated.payment,
                       clearPrimaryPayment: updated.payment == null,
                       primaryTaxReceipt: updated.taxReceipt,
+                      clearPrimaryTaxReceipt: updated.taxReceipt == null,
+                      primaryPhotos: updated.photos,
+                      clearPrimaryPhotos: updated.photos == null,
                     ),
                   );
                   await recheckPolicies();
@@ -578,6 +582,7 @@ class _ClientDetails extends ConsumerWidget {
                   clientId: c.id,
                   key: ValueKey('contact-${p.id}'),
                   contact: p,
+                  policySays: progress.choicesOf(p.id),
                   policyNote: policyNote(p.id),
                   onSave: (updated) => saveContacts(
                     (all) => [for (final x in all) x.id == p.id ? updated : x],
@@ -947,18 +952,27 @@ class _ContactButtons extends StatelessWidget {
   }
 }
 
-/// Notes about the client, saved as you type.
-class _NotesField extends StatefulWidget {
-  const _NotesField({required this.initial, required this.onSave});
+/// Notes (about a client, or a lead), saved as you type.
+class NotesField extends StatefulWidget {
+  const NotesField({
+    super.key,
+    required this.initial,
+    required this.onSave,
+    this.hint =
+        'Anything to remember: preferences, access, what they\'re keeping…',
+    this.minLines = 4,
+  });
 
   final String initial;
   final Future<void> Function(String notes) onSave;
+  final String hint;
+  final int minLines;
 
   @override
-  State<_NotesField> createState() => _NotesFieldState();
+  State<NotesField> createState() => _NotesFieldState();
 }
 
-class _NotesFieldState extends State<_NotesField> {
+class _NotesFieldState extends State<NotesField> {
   late final _controller = TextEditingController(text: widget.initial);
   final _focus = FocusNode();
   Timer? _pending;
@@ -973,7 +987,7 @@ class _NotesFieldState extends State<_NotesField> {
   }
 
   @override
-  void didUpdateWidget(_NotesField old) {
+  void didUpdateWidget(NotesField old) {
     super.didUpdateWidget(old);
     // Changed on the other device: show it, unless typing here.
     if (!_focus.hasFocus &&
@@ -1005,15 +1019,13 @@ class _NotesFieldState extends State<_NotesField> {
   Widget build(BuildContext context) => TextField(
     controller: _controller,
     focusNode: _focus,
-    minLines: 4,
+    minLines: widget.minLines,
     maxLines: 12,
     keyboardType: TextInputType.multiline,
     textCapitalization: TextCapitalization.sentences,
-    decoration: const InputDecoration(
-      hintText:
-          'Anything to remember: preferences, access, what they\'re '
-          'keeping…',
-      border: OutlineInputBorder(),
+    decoration: InputDecoration(
+      hintText: widget.hint,
+      border: const OutlineInputBorder(),
       helperText: 'Saved as you type',
     ),
     onChanged: (_) {
@@ -1202,8 +1214,11 @@ class _TravelFeeCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final biz = ref.watch(settingsProvider.select((s) => s.business));
-    final t = client.travel;
-    final from = biz.travelFrom.split(',').first;
+    // Drives measured from an earlier business address don't count.
+    TravelMeasure? current(TravelMeasure? t) =>
+        t != null && t.from == biz.travelFrom ? t : null;
+    final t = current(client.travel);
+    const from = 'the business';
     final far = t != null && t.extraMinutes > 0;
     final fee = far ? travelFee(t.extraMinutes, client.hourlyRate) : 0.0;
     String drive(TravelMeasure t) => t.backMinutes == null
@@ -1214,6 +1229,11 @@ class _TravelFeeCard extends ConsumerWidget {
     if (!biz.travelOn) {
       title = 'No travel fees';
       subtitle = 'Travel fees are turned off in Settings.';
+    } else if (biz.address == null) {
+      title = 'Travel fee not worked out';
+      subtitle =
+          'Set the business address in Settings: drives are measured '
+          'from it.';
     } else if (t == null) {
       title = 'Drive from $from not measured yet';
       subtitle =
@@ -1235,9 +1255,9 @@ class _TravelFeeCard extends ConsumerWidget {
     // The other addresses' drives: a session going to several is charged
     // on the farthest.
     final others = [
-      if (biz.travelOn)
+      if (biz.travelOn && biz.address != null)
         for (final l in client.locations)
-          switch (client.travelTo(l)) {
+          switch (current(client.travelTo(l))) {
             null => '${l.label}: not measured yet',
             final lt when lt.extraMinutes <= 0 =>
               '${l.label}: ${drive(lt)}, no travel fee',
@@ -1449,10 +1469,15 @@ class ContactRow extends StatefulWidget {
     required this.onSave,
     this.onRemove,
     this.policyNote,
+    this.policySays,
   });
 
   final String clientId;
   final ClientContact contact;
+
+  /// What the policies form they signed says about tax receipts and
+  /// photos (null if they haven't signed one).
+  final PolicyChoices? policySays;
   final Future<void> Function(ClientContact updated) onSave;
   final Future<void> Function()? onRemove;
 
@@ -1473,6 +1498,7 @@ class _ContactRowState extends State<ContactRow> {
       return _ContactEditor(
         clientId: widget.clientId,
         initial: p,
+        policySays: widget.policySays,
         onCancel: () => setState(() => _editing = false),
         onSave: (updated) async {
           setState(() => _editing = false);
@@ -1490,6 +1516,10 @@ class _ContactRowState extends State<ContactRow> {
     final details = [p.phone, p.email].where((x) => x.isNotEmpty).join('\n');
     final note = widget.policyNote;
     final signed = note != null && note.startsWith('Signed');
+    final says = widget.policySays;
+    final differs =
+        says != null &&
+        (p.taxReceipt != says.taxReceipt || p.photos != says.photos);
     final actions = [
       if (p.phone.isNotEmpty)
         IconButton(
@@ -1543,13 +1573,13 @@ class _ContactRowState extends State<ContactRow> {
                 ? TextStyle(color: theme.colorScheme.onSurfaceVariant)
                 : null,
           ),
-          if (p.pays || p.taxReceipt)
+          if (p.pays)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Row(
                 children: [
                   Icon(
-                    p.pays ? Icons.payments_outlined : Icons.receipt_long,
+                    Icons.payments_outlined,
                     size: 16,
                     color: theme.colorScheme.secondary,
                   ),
@@ -1557,17 +1587,43 @@ class _ContactRowState extends State<ContactRow> {
                   Flexible(
                     child: Text(
                       [
-                        if (p.pays) ...[
-                          'Pays',
-                          p.payment == null
-                              ? 'how not set'
-                              : 'by ${p.payment!.label}',
-                          if (p.taxReceipt) 'needs tax receipts',
-                        ] else
-                          'Needs tax receipts',
+                        'Pays',
+                        p.payment == null
+                            ? 'how not set'
+                            : 'by ${p.payment!.label}',
                       ].join(' · '),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.secondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (p.taxReceipt != null || p.photos != null || says != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Row(
+                children: [
+                  Icon(
+                    differs ? Icons.warning_amber : Icons.checklist,
+                    size: 16,
+                    color: differs
+                        ? theme.colorScheme.error
+                        : theme.colorScheme.secondary,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      [
+                        'Tax receipts: ${yesNoText(p.taxReceipt)}',
+                        'Photos: ${yesNoText(p.photos)}',
+                        if (differs) 'not what the policy doc says',
+                      ].join(' · '),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: differs
+                            ? theme.colorScheme.error
+                            : theme.colorScheme.secondary,
                       ),
                     ),
                   ),
@@ -1606,6 +1662,111 @@ class _ContactRowState extends State<ContactRow> {
       trailing: narrow || actions.isEmpty
           ? null
           : Row(mainAxisSize: MainAxisSize.min, children: actions),
+    );
+  }
+}
+
+/// "Yes", "No" or "Not marked".
+String yesNoText(bool? v) => switch (v) {
+  true => 'Yes',
+  false => 'No',
+  null => 'Not marked',
+};
+
+/// A yes or no question that can also be left unmarked: tapping the
+/// picked answer again (or Clear) unmarks it. [policySays] is what the
+/// signed policies form says; a different answer shows a warning.
+class YesNoChoice extends StatelessWidget {
+  const YesNoChoice({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.onChanged,
+    this.subtitle,
+    this.policySays,
+  });
+
+  final String title;
+  final String? subtitle;
+  final bool? value;
+  final bool? policySays;
+  final ValueChanged<bool?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final k = key is ValueKey<String> ? (key! as ValueKey<String>).value : '';
+    Widget option(bool v, String label) => InkWell(
+      key: Key('$k-${v ? 'yes' : 'no'}'),
+      borderRadius: BorderRadius.circular(20),
+      onTap: () => onChanged(value == v ? null : v),
+      child: Padding(
+        padding: const EdgeInsets.only(right: 12),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Radio<bool>(value: v, toggleable: true),
+            Text(label),
+          ],
+        ),
+      ),
+    );
+    final says = policySays;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: theme.textTheme.bodyLarge),
+          if (subtitle != null)
+            Text(
+              subtitle!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          RadioGroup<bool>(
+            groupValue: value,
+            onChanged: onChanged,
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                option(true, 'Yes'),
+                option(false, 'No'),
+                if (value != null)
+                  TextButton(
+                    onPressed: () => onChanged(null),
+                    child: const Text('Clear'),
+                  ),
+              ],
+            ),
+          ),
+          if (says != null && value != says)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.warning_amber,
+                  size: 18,
+                  color: theme.colorScheme.error,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    value == null
+                        ? 'Not marked, but the signed policy doc says '
+                              '${yesNoText(says)}.'
+                        : 'This goes against the signed policy doc, which '
+                              'says ${yesNoText(says)}.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
     );
   }
 }
@@ -1675,11 +1836,15 @@ class _ContactEditor extends ConsumerStatefulWidget {
     this.onRemove,
     this.initial,
     this.defaults,
+    this.policySays,
   });
 
   /// Whose contact this is.
   final String clientId;
   final ClientContact? initial;
+
+  /// What the policies form they signed says (see [ContactRow]).
+  final PolicyChoices? policySays;
 
   /// What a new contact starts with, when not editing [initial].
   final ClientContact? defaults;
@@ -1700,7 +1865,8 @@ class _ContactEditorState extends ConsumerState<_ContactEditor> {
   late bool _signs = _start?.signsPolicies ?? false;
   late bool _pays = _start?.pays ?? false;
   late PreferredPayment? _payment = _start?.payment;
-  late bool _taxReceipt = _start?.taxReceipt ?? false;
+  late bool? _taxReceipt = _start?.taxReceipt;
+  late bool? _photos = _start?.photos;
   String? _emailError;
 
   @override
@@ -1740,6 +1906,9 @@ class _ContactEditorState extends ConsumerState<_ContactEditor> {
             payment: _payment,
             clearPayment: _payment == null,
             taxReceipt: _taxReceipt,
+            clearTaxReceipt: _taxReceipt == null,
+            photos: _photos,
+            clearPhotos: _photos == null,
           ) ??
           ClientContact(
             id: _uuid.v4(),
@@ -1751,6 +1920,7 @@ class _ContactEditorState extends ConsumerState<_ContactEditor> {
             pays: _pays,
             payment: _payment,
             taxReceipt: _taxReceipt,
+            photos: _photos,
           ),
     );
   }
@@ -1884,12 +2054,20 @@ class _ContactEditorState extends ConsumerState<_ContactEditor> {
               ),
             ),
           ],
-          CheckboxListTile(
+          YesNoChoice(
+            key: const Key('taxReceipt'),
+            title: 'Needs tax receipts',
             value: _taxReceipt,
-            onChanged: (v) => setState(() => _taxReceipt = v ?? false),
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: const Text('Needs tax receipts'),
+            policySays: widget.policySays?.taxReceipt,
+            onChanged: (v) => setState(() => _taxReceipt = v),
+          ),
+          YesNoChoice(
+            key: const Key('photos'),
+            title: 'OK to take and post photos',
+            subtitle: 'Of their space, on the website and social media',
+            value: _photos,
+            policySays: widget.policySays?.photos,
+            onChanged: (v) => setState(() => _photos = v),
           ),
           Row(
             children: [

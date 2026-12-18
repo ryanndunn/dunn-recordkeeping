@@ -45,6 +45,13 @@ class PolicySignature {
   /// Their name, or their email if they didn't type one.
   String get who => signedName.isNotEmpty ? signedName : email;
 
+  /// What they chose on the form about tax receipts and photos. A form
+  /// without the question counts as no.
+  PolicyChoices get choices => (
+    taxReceipt: _agreedTo(answers, taxReceiptPhrase),
+    photos: _agreedTo(answers, photosPhrase),
+  );
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'at': at.toUtc().toIso8601String(),
@@ -112,6 +119,44 @@ class SignatureDecision {
 }
 
 // ---------------------------------------------------------------- reading
+
+/// Whether a signer needs tax receipts and allows photos of their space
+/// to be posted, as their policies form says.
+typedef PolicyChoices = ({bool taxReceipt, bool photos});
+
+/// Words from the policies form's question (or checkbox) asking for
+/// donation receipts for taxes.
+const taxReceiptPhrase = 'donation receipts for taxes';
+
+/// Words from the one giving permission for photos of their space to be
+/// used on the website, social media and so on.
+const photosPhrase = 'permission for photos of my space';
+
+String _plain(String s) => s
+    .toLowerCase()
+    .replaceAll(RegExp('[\u2018\u2019]'), "'")
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
+/// Yes to the question containing [phrase]: it's the question and they
+/// didn't answer no, or it's a checkbox they ticked (Google Sheets puts
+/// the ticked boxes' text in the answer). Not on the form, or left
+/// blank: no.
+bool _agreedTo(
+  List<({String question, String answer})> answers,
+  String phrase,
+) {
+  for (final a in answers) {
+    final answer = _plain(a.answer);
+    if (answer.contains(phrase)) return true;
+    if (_plain(a.question).contains(phrase)) {
+      return answer.isNotEmpty &&
+          !RegExp(r"^(no\b|not\b|i do not\b|i don't\b|decline)")
+              .hasMatch(answer);
+    }
+  }
+  return false;
+}
 
 /// True for a policies form's responses (header first): it asks for a
 /// typed signature.
@@ -231,6 +276,14 @@ class PolicyProgress {
     ];
     return needed.reduce((a, b) => a.isAfter(b) ? a : b);
   }
+
+  /// What [who] (a contact ID, or null for the client) chose about tax
+  /// receipts and photos on the latest form they signed; null if they
+  /// haven't signed one.
+  PolicyChoices? choicesOf(String? who) => signatures
+      .where((s) => s.contactId == who)
+      .map((s) => s.sig.choices)
+      .lastOrNull;
 
   /// The rate agreed to (the latest form agreeing to pay that states one).
   double? get rate => signatures

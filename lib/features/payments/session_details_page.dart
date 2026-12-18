@@ -17,6 +17,8 @@ import '../../widgets/payment_fields.dart';
 import '../../widgets/refresh_all_button.dart';
 import '../clients/client_page.dart';
 import '../clients/client_status.dart';
+import '../../services/pricing.dart' show SessionPrice;
+import '../sessions/add_session_dialog.dart' show travelHelp;
 import '../sessions/session_badges.dart';
 import '../sessions/team_picker.dart';
 import 'payments_screen.dart' show money;
@@ -25,7 +27,17 @@ import 'send_bill_dialog.dart';
 const _uuid = Uuid();
 
 /// What's being changed on the details page (one thing at a time).
-enum _Field { times, billedTime, miles, notes, payment, booking, payer, charge }
+enum _Field {
+  times,
+  billedTime,
+  miles,
+  notes,
+  payment,
+  booking,
+  payer,
+  charge,
+  travel,
+}
 
 /// Everything about one client's session: when it's booked, the time with
 /// them, the drives there, between their addresses and back, who pays,
@@ -109,6 +121,10 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
           _end = end;
         case _Field.payer:
           _payerId = payerOf(r.client, s).id;
+        case _Field.travel:
+          _text.text = fix?.travelFee == false
+              ? '0'
+              : amountText(fix?.travelAmount);
         case _Field.charge:
           final c = s.charge!;
           _text.text = c.description;
@@ -191,6 +207,7 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
       payerId: old.payerId,
       surcharge: old.surcharge,
       travelFee: old.travelFee,
+      travelAmount: old.travelAmount,
       overtimeGiven: old.overtimeGiven,
     );
     void fail(String message) => setState(() => _error = message);
@@ -267,6 +284,22 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
             payerId: _payerId == usual ? null : _payerId,
             surcharge: old.surcharge,
             travelFee: old.travelFee,
+          ),
+        );
+      case _Field.travel:
+        // Blank (or Use worked out): the fee worked out from the drive.
+        final t = reset ? '' : _text.text.trim();
+        final amount = t.isEmpty ? null : parseAmount(t);
+        if (t.isNotEmpty && amount == null) {
+          return fail('Enter an amount, like 25, or leave it blank.');
+        }
+        return _saveEdit(
+          s,
+          old.withChoices(
+            payerId: old.payerId,
+            surcharge: old.surcharge,
+            travelFee: null,
+            travelAmount: () => amount,
           ),
         );
       case _Field.charge:
@@ -371,6 +404,20 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
         _end = moved(_end!);
       }
     });
+  }
+
+  /// The travel fee, and how it came about.
+  static String _travelText(SessionPrice price) {
+    final people = price.people > 1 ? ' × ${price.people}' : '';
+    final worked =
+        '${price.extraMinutes} min of driving$people = '
+        '${money(price.travelWorkedOut)}';
+    if (!price.travelOn) return '${money(price.travelAmount)} (taken off)';
+    if (price.travelSet != null) {
+      return '${money(price.travelSet!)}'
+          '${price.extraMinutes > 0 ? ' (worked out: $worked)' : ''}';
+    }
+    return price.extraMinutes > 0 ? worked : 'None';
   }
 
   /// Takes a fee off the session, or puts it back.
@@ -696,28 +743,35 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
       String? hint,
       bool number = true,
       bool canReset = false,
-    }) => editor(name, [
-      TextField(
-        controller: _text,
-        autofocus: true,
-        keyboardType: number
-            ? const TextInputType.numberWithOptions(decimal: true)
-            : TextInputType.multiline,
-        maxLines: number ? 1 : 4,
-        minLines: 1,
-        textCapitalization: TextCapitalization.sentences,
-        decoration: InputDecoration(
-          labelText: name,
-          hintText: hint,
-          helperText: helper,
-          isDense: true,
+      String resetLabel = 'Use recorded',
+    }) => editor(
+      name,
+      [
+        TextField(
+          controller: _text,
+          autofocus: true,
+          keyboardType: number
+              ? const TextInputType.numberWithOptions(decimal: true)
+              : TextInputType.multiline,
+          maxLines: number ? 1 : 4,
+          minLines: 1,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: InputDecoration(
+            labelText: name,
+            hintText: hint,
+            helperText: helper,
+            helperMaxLines: 4,
+            isDense: true,
+          ),
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+          onSubmitted: number ? (_) => _save(r) : null,
         ),
-        onChanged: (_) {
-          if (_error != null) setState(() => _error = null);
-        },
-        onSubmitted: number ? (_) => _save(r) : null,
-      ),
-    ], canReset: canReset);
+      ],
+      canReset: canReset,
+      resetLabel: resetLabel,
+    );
     // Start and end buttons (and the day, for a booking).
     Widget timeButtons({bool withDay = false}) => Row(
       children: [
@@ -1267,19 +1321,23 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
                       : null,
                 ),
               ),
-            if (price.hasTravelFee)
+            // Can be changed until the session is billed.
+            if (_editing == _Field.travel)
+              textEditor(
+                'Travel fee',
+                hint: amountText(price.travelWorkedOut),
+                helper: travelHelp(price),
+                canReset: fix?.travelAmount != null || fix?.travelFee == false,
+                resetLabel: 'Use worked out',
+              )
+            else if (price.hasTravelFee || b.status == BillingStatus.needToBill)
               fact(
                 'Travel fee',
-                '${price.extraMinutes} min of driving'
-                    '${price.people > 1 ? ' × ${price.people}' : ''} = '
-                    '${money(price.travelAmount)}'
-                    '${price.travelOn ? '' : ' (taken off)'}',
-                trailing: Switch(
-                  value: price.travelOn,
-                  onChanged: _editing == null
-                      ? (v) => _setFee(r, travelFee: v)
-                      : null,
-                ),
+                _travelText(price),
+                edited: fix?.travelAmount != null || !price.travelOn,
+                edit: b.status == BillingStatus.needToBill
+                    ? _Field.travel
+                    : null,
               ),
           ],
           if (charge == null)

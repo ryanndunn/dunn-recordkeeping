@@ -79,6 +79,17 @@ class LeadStatesNotifier extends Notifier<LeadStates> {
 
   LeadState of(String leadId) => state[leadId]?.state ?? LeadState.open;
 
+  /// Makes lead [leadId] a client, dismisses it or puts it back; its
+  /// notes stay.
+  Future<void> setStatus(
+    String leadId,
+    LeadStatus status, {
+    String? clientId,
+  }) => set(leadId, of(leadId).withStatus(status, clientId: clientId));
+
+  Future<void> setNotes(String leadId, String notes) =>
+      set(leadId, of(leadId).withNotes(notes));
+
   Future<void> set(String leadId, LeadState next) async {
     await _save({
       ...state,

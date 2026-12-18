@@ -58,13 +58,18 @@ class Lead {
     heardFrom: json['heardFrom'] as String? ?? '',
   );
 
-  /// What goes in the client's notes when the lead becomes a client.
-  String notesForClient(String Function(DateTime d) formatDate) => [
+  /// What goes in the client's notes when the lead becomes a client,
+  /// ending with the [notes] kept on the lead.
+  String notesForClient(
+    String Function(DateTime d) formatDate, {
+    String notes = '',
+  }) => [
     submittedAt == null
         ? 'From the website form.'
         : 'From the website form, ${formatDate(submittedAt!)}.',
     if (help.isNotEmpty) 'What can I help you with? $help',
     if (heardFrom.isNotEmpty) 'How they heard about us: $heardFrom',
+    if (notes.trim().isNotEmpty) ...['', notes.trim()],
   ].join('\n');
 }
 
@@ -78,24 +83,37 @@ enum LeadStatus {
   final String label;
 }
 
-/// A lead's status (and the client made from it), synced between devices.
+/// A lead's status (and the client made from it) and notes about them,
+/// synced between devices.
 class LeadState {
-  const LeadState(this.status, {this.clientId});
+  const LeadState(this.status, {this.clientId, this.notes = ''});
 
   static const open = LeadState(LeadStatus.open);
 
   final LeadStatus status;
   final String? clientId;
 
+  /// Notes about the lead (calls, what they said), typed in the app.
+  final String notes;
+
+  /// The same, with another status (and client); the notes stay.
+  LeadState withStatus(LeadStatus status, {String? clientId}) =>
+      LeadState(status, clientId: clientId, notes: notes);
+
+  LeadState withNotes(String notes) =>
+      LeadState(status, clientId: clientId, notes: notes);
+
   Map<String, dynamic> toJson() => {
     'status': status.name,
     if (clientId != null) 'clientId': clientId,
+    if (notes.isNotEmpty) 'notes': notes,
   };
 
   factory LeadState.fromJson(Map<String, dynamic> json) => LeadState(
     LeadStatus.values.where((s) => s.name == json['status']).firstOrNull ??
         LeadStatus.open,
     clientId: json['clientId'] as String?,
+    notes: json['notes'] as String? ?? '',
   );
 }
 

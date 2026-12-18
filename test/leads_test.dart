@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mileage_log/models/lead.dart';
 
@@ -66,5 +68,33 @@ void main() {
       'What can I help you with? Garage\n'
       'How they heard about us: Jo Client',
     );
+    expect(
+      lead.notesForClient(
+        (d) => '${d.month}/${d.day}',
+        notes: 'Called 11/3, wants a Saturday\n',
+      ),
+      'From the website form, 11/2.\n'
+      'What can I help you with? Garage\n'
+      'How they heard about us: Jo Client\n'
+      '\n'
+      'Called 11/3, wants a Saturday',
+      reason: 'notes typed on the lead come along',
+    );
+  });
+
+  test('a lead\'s notes are kept through status changes and syncing', () {
+    const open = LeadState(LeadStatus.open, notes: 'Left a voicemail');
+    final made = open.withStatus(LeadStatus.converted, clientId: 'c1');
+    expect(made.notes, 'Left a voicemail');
+    expect(made.clientId, 'c1');
+    final back = LeadState.fromJson(
+      jsonDecode(jsonEncode(made.toJson())) as Map<String, dynamic>,
+    );
+    expect(
+      (back.status, back.clientId, back.notes),
+      (LeadStatus.converted, 'c1', 'Left a voicemail'),
+    );
+    expect(LeadState.open.toJson().containsKey('notes'), isFalse);
+    expect(made.withNotes('Booked').status, LeadStatus.converted);
   });
 }

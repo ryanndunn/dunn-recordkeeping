@@ -73,14 +73,17 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
     )[lead.email.trim().toLowerCase()];
     await clients.replace(
       added.copyWith(
-        notes: lead.notesForClient(formatShortDate),
+        notes: lead.notesForClient(
+          formatShortDate,
+          notes: ref.read(leadStatesProvider.notifier).of(lead.id).notes,
+        ),
         status: booked == null ? null : ClientStatus.consultationScheduled,
         consultationAt: booked,
       ),
     );
     await ref
         .read(leadStatesProvider.notifier)
-        .set(lead.id, LeadState(LeadStatus.converted, clientId: added.id));
+        .setStatus(lead.id, LeadStatus.converted, clientId: added.id);
     if (!mounted) return;
     _openClient(added.id);
   }
@@ -89,7 +92,7 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
       .push(MaterialPageRoute<void>(builder: (_) => ClientPage(clientId: id)));
 
   Future<void> _setStatus(Lead lead, LeadStatus status) =>
-      ref.read(leadStatesProvider.notifier).set(lead.id, LeadState(status));
+      ref.read(leadStatesProvider.notifier).setStatus(lead.id, status);
 
   @override
   Widget build(BuildContext context) {
@@ -160,6 +163,8 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
               onDismiss: () => _setStatus(l, LeadStatus.dismissed),
               onRestore: () => _setStatus(l, LeadStatus.open),
               onOpenClient: () => _openClient(stateOf(l).clientId!),
+              onNotes: (notes) =>
+                  ref.read(leadStatesProvider.notifier).setNotes(l.id, notes),
             ),
             const SizedBox(height: 12),
           ],
@@ -273,6 +278,7 @@ class _LeadCard extends StatelessWidget {
     required this.onDismiss,
     required this.onRestore,
     required this.onOpenClient,
+    required this.onNotes,
   });
 
   final Lead lead;
@@ -285,6 +291,7 @@ class _LeadCard extends StatelessWidget {
   final VoidCallback onDismiss;
   final VoidCallback onRestore;
   final VoidCallback onOpenClient;
+  final Future<void> Function(String notes) onNotes;
 
   @override
   Widget build(BuildContext context) {
@@ -387,6 +394,16 @@ class _LeadCard extends StatelessWidget {
               answer('What can I help you with?', lead.help),
             if (lead.heardFrom.isNotEmpty)
               answer('How did you hear about me?', lead.heardFrom),
+            const SizedBox(height: 12),
+            NotesField(
+              key: Key('leadNotes:${lead.id}'),
+              initial: state.notes,
+              onSave: onNotes,
+              minLines: 2,
+              hint:
+                  'Notes: calls, what they said, when to follow up… Kept '
+                  'with the client if they become one.',
+            ),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,

@@ -22,11 +22,15 @@ import 'package:mileage_log/state/session_calendar.dart' show sessionEventFor;
 import 'package:mileage_log/state/travel_measures.dart';
 import 'package:mileage_log/widgets/ledger_table.dart' show ledgerSortKey;
 
-const biz = BusinessSettings();
+/// Where travel fees are measured from in these tests.
+const office = Place(label: 'Office', address: '1 Main St, Towson, MD');
+const biz = BusinessSettings(address: office);
+
+typedef PricedFee = ({bool has, double travel, double total});
 
 /// A drive [there] minutes out and [back] minutes home, 30 minutes free.
 TravelMeasure far(int there, int back) => TravelMeasure(
-  from: BusinessSettings.defaultTravelFrom,
+  from: office.address,
   to: '1 Far Rd',
   minutes: there,
   miles: 30,
@@ -391,18 +395,106 @@ void main() {
     expect(BusinessSettings.fromJson(const {}).stripeFrom, isNull);
     expect(from.copyWith(clearStripeFrom: true).stripeFrom, isNull);
     expect(describeOpenHours(biz.openHours), 'Mon–Fri 9:00 AM – 5:00 PM');
+    // The business address, where travel fees are measured from.
+    final withOffice = BusinessSettings.fromJson(
+      jsonDecode(jsonEncode(biz.toJson())) as Map<String, dynamic>,
+    );
+    expect(withOffice.address, office);
+    expect(withOffice.travelFrom, office.address);
+    expect(BusinessSettings.fromJson(const {}).address, isNull);
+    expect(
+      BusinessSettings.fromJson(const {'travelFrom': 'Parkville, MD'})
+          .travelFrom,
+      '',
+      reason: 'the old starting point is not the business address',
+    );
+    expect(biz.copyWith(clearAddress: true).address, isNull);
+  });
+
+  test('a travel fee typed in replaces the one worked out', () {
+    final c = SavedAddress(
+      id: 'c',
+      name: 'Ann',
+      address: '1 Far Rd',
+      hourlyRate: 75,
+    ).copyWith(travel: far(40, 40));
+    final start = DateTime(2026, 12, 2, 9);
+    PricedFee fee(SessionEdit? edit, [BusinessSettings b = biz]) {
+      final p = priceOf(
+        c,
+        upcoming(start, const Duration(hours: 3), edit: edit),
+        b,
+      )!;
+      return (has: p.hasTravelFee, travel: p.travel, total: p.total);
+    }
+
+    // 10 minutes over each way: 20 minutes at $75.
+    expect(fee(null), (has: true, travel: 25.0, total: 250.0));
+    expect(fee(const SessionEdit(travelAmount: 40)), (
+      has: true,
+      travel: 40.0,
+      total: 265.0,
+    ));
+    expect(fee(const SessionEdit(travelAmount: 0)), (
+      has: true,
+      travel: 0.0,
+      total: 225.0,
+    ));
+    // Typed in, it's charged even with no drive measured.
+    expect(
+      fee(
+        const SessionEdit(travelAmount: 15),
+        biz.copyWith(clearAddress: true),
+      ),
+      (has: true, travel: 15.0, total: 240.0),
+    );
+    // Drives measured from another address don't count.
+    expect(
+      fee(
+        null,
+        biz.copyWith(
+          address: const Place(label: 'New', address: '2 Rd'),
+        ),
+      ),
+      (has: false, travel: 0.0, total: 225.0),
+    );
+    final edit = const SessionEdit(travelAmount: 12.5);
+    expect(
+      SessionEdit.fromJson(
+        jsonDecode(jsonEncode(edit.toJson())) as Map<String, dynamic>,
+      ),
+      edit,
+    );
+    expect(
+      edit
+          .withChoices(payerId: null, surcharge: null, travelFee: null)
+          .travelAmount,
+      12.5,
+      reason: 'kept unless changed',
+    );
+    expect(
+      edit
+          .withChoices(
+            payerId: null,
+            surcharge: null,
+            travelFee: null,
+            travelAmount: () => null,
+          )
+          .travelAmount,
+      isNull,
+    );
   });
 
   test('travel is measured again when the address or settings change', () {
     final c = SavedAddress(id: 'c', name: 'Ann', address: '1 Far Rd');
-    expect(needsTravelMeasure(c, 'Parkville, MD', 30), isTrue);
+    expect(needsTravelMeasure(c, office.address, 30), isTrue);
     final measured = c.copyWith(travel: far(40, 40));
-    expect(needsTravelMeasure(measured, 'Parkville, MD', 30), isFalse);
-    expect(needsTravelMeasure(measured, 'Towson, MD', 30), isTrue);
-    expect(needsTravelMeasure(measured, 'Parkville, MD', 20), isTrue);
+    expect(needsTravelMeasure(measured, office.address, 30), isFalse);
+    expect(needsTravelMeasure(measured, '2 New Office Rd', 30), isTrue);
+    expect(needsTravelMeasure(measured, office.address, 20), isTrue);
     // Measured before drives back were: measured again.
     final oneWay = TravelMeasure.fromJson({
-      'from': 'Parkville, MD',
+      'from': office.address,
       'to': '1 Far Rd',
       'minutes': 40,
       'miles': 25,
@@ -411,22 +503,22 @@ void main() {
     });
     expect(oneWay.backMinutes, isNull);
     expect(
-      needsTravelMeasure(c.copyWith(travel: oneWay), 'Parkville, MD', 30),
+      needsTravelMeasure(c.copyWith(travel: oneWay), office.address, 30),
       isTrue,
     );
     expect(
       needsTravelMeasure(
         measured.copyWith(address: '2 New St'),
-        'Parkville, MD',
+        office.address,
         30,
       ),
       isTrue,
     );
     const l = ClientLocation(id: 'l', label: 'Storage unit', address: '9 St');
-    expect(needsLocationMeasure(c, l, 'Parkville, MD', 30), isTrue);
+    expect(needsLocationMeasure(c, l, office.address, 30), isTrue);
     final lm = l.copyWith(
       travel: const TravelMeasure(
-        from: 'Parkville, MD',
+        from: '1 Main St, Towson, MD',
         to: '9 St',
         minutes: 40,
         miles: 25,
@@ -434,7 +526,7 @@ void main() {
         freeMinutes: 30,
       ),
     );
-    expect(needsLocationMeasure(c, lm, 'Parkville, MD', 30), isFalse);
+    expect(needsLocationMeasure(c, lm, office.address, 30), isFalse);
     expect(
       ClientLocation.fromJson(
         jsonDecode(jsonEncode(lm.toJson())) as Map<String, dynamic>,
@@ -743,7 +835,7 @@ void main() {
     test('the travel fee is charged on the farthest address it goes to', () {
       TravelMeasure to(String address, double miles, int there, int back) =>
           TravelMeasure(
-            from: BusinessSettings.defaultTravelFrom,
+            from: office.address,
             to: address,
             minutes: there,
             miles: miles,
@@ -774,7 +866,6 @@ void main() {
         );
       }
 
-      final biz = BusinessSettings();
       expect(priceOf(measured, going(const []), biz)!.extraMinutes, 4);
       expect(priceOf(measured, going(const ['', 'l']), biz)!.extraMinutes, 20);
       expect(priceOf(measured, going(const ['', 'l']), biz)!.travel, 25);

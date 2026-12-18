@@ -161,7 +161,7 @@ class ClientIn {
     this.signs = true,
     this.pays = true,
     this.payment,
-    this.taxReceipt = false,
+    this.taxReceipt,
     this.notes = '',
   });
   final int row;
@@ -184,7 +184,7 @@ class ClientIn {
   /// receipts.
   final bool pays;
   final PreferredPayment? payment;
-  final bool taxReceipt;
+  final bool? taxReceipt;
   final String notes;
 }
 
@@ -214,7 +214,7 @@ class ContactIn {
     this.signs = false,
     this.pays = false,
     this.payment,
-    this.taxReceipt = false,
+    this.taxReceipt,
   });
   final int row;
   final String client;
@@ -225,7 +225,7 @@ class ContactIn {
   final bool signs;
   final bool pays;
   final PreferredPayment? payment;
-  final bool taxReceipt;
+  final bool? taxReceipt;
 }
 
 class SessionIn {
@@ -464,7 +464,7 @@ ImportSheet parseImport(Map<String, List<SheetLine>> tabs) {
         signs: r.yesNo('client signs policies') ?? true,
         pays: r.yesNo('pays') ?? true,
         payment: r.preferred('preferred payment'),
-        taxReceipt: r.yesNo('needs tax receipts') ?? false,
+        taxReceipt: r.yesNo('needs tax receipts'),
         notes: r.text('notes'),
       ),
     );
@@ -514,7 +514,7 @@ ImportSheet parseImport(Map<String, List<SheetLine>> tabs) {
         signs: r.yesNo('signs policies') ?? false,
         pays: r.yesNo('pays') ?? false,
         payment: r.preferred('preferred payment'),
-        taxReceipt: r.yesNo('needs tax receipts') ?? false,
+        taxReceipt: r.yesNo('needs tax receipts'),
       ),
     ),
   );

@@ -18,7 +18,8 @@ const lead = TeamMember(
 );
 const helper = TeamMember(id: 'help', name: 'Sam');
 const team = [lead, helper];
-const biz = BusinessSettings(team: team);
+const office = Place(label: 'Office', address: '1 Main St, Towson, MD');
+const biz = BusinessSettings(team: team, address: office);
 
 void main() {
   final home = const Place(label: 'Home', address: '1 Home Rd, Parkville');
@@ -66,7 +67,7 @@ void main() {
     );
     final c = client([b]).copyWith(
       travel: TravelMeasure(
-        from: BusinessSettings.defaultTravelFrom,
+        from: office.address,
         to: '5 Elm St, Towson',
         minutes: 40,
         backMinutes: 40,

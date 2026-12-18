@@ -75,6 +75,40 @@ void main() {
       expect(dan.answers.last.question, _photos);
       expect(PolicySignature.fromJson(dan.toJson()).toJson(), dan.toJson());
     });
+
+    test('tax receipts and photos: as answered, and no when not asked', () {
+      const tax = 'I am requesting donation receipts for taxes.';
+      PolicyChoices choices(List<String> header, List<String> answers) =>
+          parsePolicyResponses('Form Responses 3', [
+            ['Timestamp', 'Email', ...header, _sign],
+            ['11/16/2026 18:30:00', 'dan@example.com', ...answers, 'Dan'],
+          ]).single.choices;
+
+      expect(choices([_photos, tax], ['Yes', 'Yes']), (
+        taxReceipt: true,
+        photos: true,
+      ));
+      expect(choices([_photos, tax], ['No', 'No thank you']), (
+        taxReceipt: false,
+        photos: false,
+      ));
+      expect(choices([_photos, tax], ['', 'I do not need them']), (
+        taxReceipt: false,
+        photos: false,
+      ), reason: 'blank and no');
+      // Not on this form: no.
+      expect(choices([_pay], ['Yes']), (taxReceipt: false, photos: false));
+      // As checkboxes under another question, the ticked box's text is
+      // the answer; curly apostrophes and extra spaces don't matter.
+      expect(
+        choices(
+          ['Optional'],
+          ['I give  permission for photos of my space, I\u2019m fine'],
+        ),
+        (taxReceipt: false, photos: true),
+      );
+      expect(choices([tax], ['I agree']).taxReceipt, isTrue);
+    });
   });
 
   group('whose signature', () {

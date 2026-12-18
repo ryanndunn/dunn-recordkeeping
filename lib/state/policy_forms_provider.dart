@@ -55,8 +55,9 @@ class PolicySignaturesNotifier extends Notifier<List<PolicySignature>> {
 
   /// [sig] was signed by [clientId] themself, or by their contact
   /// [contactId]. With [newContact], the signer is added to the client's
-  /// contacts first (e.g. the person paying). Once the client's forms are
-  /// all in, their policies are signed, at the rate the form agreed to.
+  /// contacts first (e.g. the person paying). The signer's tax receipt and
+  /// photo choices are set from the form. Once the client's forms are all
+  /// in, their policies are signed, at the rate the form agreed to.
   Future<void> assign(
     PolicySignature sig,
     String clientId, {
@@ -94,6 +95,21 @@ class PolicySignaturesNotifier extends Notifier<List<PolicySignature>> {
             automatic: automatic,
           ),
         );
+    // The signer's tax receipt and photo choices, from the form.
+    final signer = ref
+        .read(addressesProvider)
+        .where((c) => c.id == clientId)
+        .firstOrNull;
+    if (signer != null) {
+      final picked = sig.choices;
+      await clients.replace(
+        signer.withChoicesOf(
+          contactId,
+          taxReceipt: picked.taxReceipt,
+          photos: picked.photos,
+        ),
+      );
+    }
     await recheck(clientId);
   }
 

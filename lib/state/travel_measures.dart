@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../models/place.dart';
 import '../models/saved_address.dart';
 import 'providers.dart';
 
@@ -35,8 +34,7 @@ bool _stale(String to, TravelMeasure? t, String from, int freeMinutes) {
       t.freeMinutes != freeMinutes;
 }
 
-/// Measures each client's drives to and from the travel fee's starting
-/// point (minutes there and back, and miles) and keeps them on the client,
+/// Measures each client's drives to and from the business address (minutes there and back, and miles) and keeps them on the client,
 /// for the travel fee. Runs when the app starts and whenever
 /// addresses or the travel settings change; only drives not measured yet
 /// are asked of Google.
@@ -71,10 +69,10 @@ class TravelMeasures {
     final measurer = _ref.read(routeMeasurerProvider);
     if (measurer == null) return;
     final biz = _ref.read(settingsProvider).business;
-    if (!biz.travelOn) return;
-    final from = biz.travelFrom;
+    final start = biz.address;
+    if (!biz.travelOn || start == null) return;
+    final from = start.address;
     final free = biz.freeDriveMinutes;
-    final start = Place(label: from, address: from);
     // Each client's main address (null) and other addresses (their IDs).
     final waiting = [
       for (final c in _ref.read(addressesProvider)) ...[

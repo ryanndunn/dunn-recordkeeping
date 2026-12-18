@@ -424,7 +424,11 @@ SessionPrice? priceOf(
   final t = billedTime(e);
   if (t == null) return null;
   // Charged on the farthest of the addresses it was booked for.
-  final extra = client.farthestOf(e.scheduled)?.travel.extraMinutes ?? 0;
+  // Only drives measured from the business address as it is now count.
+  final far = client.farthestOf(e.scheduled)?.travel;
+  final extra = far != null && far.from == biz.travelFrom
+      ? far.extraMinutes
+      : 0;
   return SessionPrice(
     time: t.time,
     hourlyRate: client.hourlyRate,
@@ -440,6 +444,7 @@ SessionPrice? priceOf(
     surchargeOn: e.edit?.surcharge ?? true,
     extraMinutes: biz.travelOn && !client.noTravelFee ? extra : 0,
     travelOn: e.edit?.travelFee ?? true,
+    travelSet: e.edit?.travelAmount,
     people: peopleOn(e.scheduled),
   );
 }

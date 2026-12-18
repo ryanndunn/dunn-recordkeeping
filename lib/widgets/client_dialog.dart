@@ -56,7 +56,8 @@ Future<SavedAddress> addClient(AddressesNotifier clients, ClientInput i) {
     primarySigns: first?.signsPolicies ?? true,
     primaryPays: first?.pays ?? true,
     primaryPayment: first?.payment,
-    primaryTaxReceipt: first?.taxReceipt ?? false,
+    primaryTaxReceipt: first?.taxReceipt,
+    primaryPhotos: first?.photos,
     contacts: i.contacts.skip(1).toList(),
   );
 }

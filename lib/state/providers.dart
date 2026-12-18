@@ -198,7 +198,8 @@ class AddressesNotifier extends SyncedPlacesNotifier {
     bool primarySigns = true,
     bool primaryPays = true,
     PreferredPayment? primaryPayment,
-    bool primaryTaxReceipt = false,
+    bool? primaryTaxReceipt,
+    bool? primaryPhotos,
     List<ClientContact> contacts = const [],
     List<ClientLocation> locations = const [],
   }) => _insert(
@@ -219,6 +220,7 @@ class AddressesNotifier extends SyncedPlacesNotifier {
       primaryPays: primaryPays,
       primaryPayment: primaryPayment,
       primaryTaxReceipt: primaryTaxReceipt,
+      primaryPhotos: primaryPhotos,
       contacts: contacts,
       locations: locations,
       storedStatus: ClientStatus.newClient,

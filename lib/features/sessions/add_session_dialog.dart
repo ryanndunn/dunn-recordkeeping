@@ -9,7 +9,9 @@ import '../../services/jobs.dart' show formatClock, formatHours;
 import '../../state/bookings.dart';
 import '../../state/providers.dart';
 import '../../state/team_provider.dart';
+import '../../services/pricing.dart' show SessionPrice;
 import '../../widgets/ledger_table.dart' show money;
+import '../../widgets/payment_fields.dart' show amountText, parseAmount;
 import '../clients/client_status.dart';
 import 'session_badges.dart' show StopsPicker, placeOfStop;
 import 'team_picker.dart';
@@ -61,7 +63,9 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
   /// The client's addresses it goes to (empty: just the main one).
   List<String> _stops = const [];
   bool _surcharge = true;
-  bool _travelFee = true;
+
+  /// A travel fee typed in. Blank: the one worked out from the drive.
+  final _travel = TextEditingController();
 
   /// Who goes: those who go by default, to start.
   late List<String> _team = defaultTeam(ref.read(teamProvider));
@@ -75,6 +79,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
   @override
   void dispose() {
     _notes.dispose();
+    _travel.dispose();
     super.dispose();
   }
 
@@ -82,6 +87,11 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
       DateTime(_day.year, _day.month, _day.day, t.hour, t.minute);
 
   bool get _valid => _at(_end).isAfter(_at(_start));
+
+  /// The travel fee typed in, or null if blank.
+  double? get _travelSet => parseAmount(_travel.text);
+
+  bool get _travelBad => _travel.text.trim().isNotEmpty && _travelSet == null;
 
   SavedAddress? get _client => _clientId == null
       ? null
@@ -148,7 +158,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
       choices: true,
       payerId: payer == client.defaultPayer.id ? null : payer,
       surcharge: _surcharge ? null : false,
-      travelFee: _travelFee ? null : false,
+      travelAmount: _travelSet,
     );
     if (mounted) Navigator.of(context).pop(job.id);
   }
@@ -167,6 +177,10 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
     final biz = ref.watch(settingsProvider.select((s) => s.business));
     final team = ref.watch(teamProvider);
     final payer = client?.payer(_payerId);
+    final drive = switch (client?.travel) {
+      final t? when t.from == biz.travelFrom => t,
+      _ => null,
+    };
     final price = client == null || !_valid
         ? null
         : priceOf(
@@ -184,7 +198,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
               ),
               edit: SessionEdit(
                 surcharge: _surcharge ? null : false,
-                travelFee: _travelFee ? null : false,
+                travelAmount: _travelSet,
               ),
             ),
             biz,
@@ -305,8 +319,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                 ],
                 Text(
                   '${formatDollars(client.hourlyRate)}/hour'
-                  '${client.travel == null ? '' : ' · ${client.travel!.minutes} min from '
-                            '${biz.travelFrom.split(',').first}'}',
+                  '${drive == null ? '' : ' · ${drive.minutes} min drive'}',
                   style: muted,
                 ),
                 const SizedBox(height: 12),
@@ -333,7 +346,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                   ],
                   onChanged: (id) => setState(() => _payerId = id),
                 ),
-                if (payer.payment == null && !payer.taxReceipt)
+                if (payer.payment == null && payer.taxReceipt == null)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
@@ -366,19 +379,24 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                       '${price.people > 1 ? ' × ${price.people}' : ''}',
                     ),
                   ),
-                if (price.hasTravelFee)
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    value: _travelFee,
-                    onChanged: (v) => setState(() => _travelFee = v),
-                    title: Text('Travel fee: ${money(price.travelAmount)}'),
-                    subtitle: Text(
-                      '${price.extraMinutes} min of driving'
-                      '${price.people > 1 ? ' × ${price.people}' : ''}'
-                      '${_farthest(client)}',
-                    ),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const Key('addSessionTravel'),
+                  controller: _travel,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
                   ),
+                  decoration: InputDecoration(
+                    labelText: 'Travel fee',
+                    prefixText: '\$ ',
+                    hintText: amountText(price.travelWorkedOut),
+                    helperText: travelHelp(price, _farthest(client)),
+                    helperMaxLines: 3,
+                    errorText: _travelBad ? 'Enter an amount, like 25' : null,
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+                const SizedBox(height: 8),
                 Text(
                   'Total ${money(price.total)}',
                   style: theme.textTheme.titleMedium?.copyWith(
@@ -407,7 +425,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: client != null && _valid && !_saving
+          onPressed: client != null && _valid && !_travelBad && !_saving
               ? () => _save(client)
               : null,
           child: const Text('Add session'),
@@ -415,4 +433,17 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
       ],
     );
   }
+}
+
+/// Under a session's travel fee: what was worked out from the drive (and
+/// how), and that a typed amount takes its place. [where] says which
+/// address it's charged on, e.g. " to Storage unit".
+String travelHelp(SessionPrice price, [String where = '']) {
+  final people = price.people > 1 ? ' × ${price.people}' : '';
+  final worked = price.extraMinutes > 0
+      ? 'Worked out: ${money(price.travelWorkedOut)} for '
+            '${price.extraMinutes} min of driving$people$where.'
+      : 'Nothing worked out for this address.';
+  return '$worked Type an amount to change it (0 for none), or leave it '
+      'blank.';
 }

@@ -151,6 +151,7 @@ class SessionEdit {
     this.payerId,
     this.surcharge,
     this.travelFee,
+    this.travelAmount,
     this.overtimeGiven = false,
   });
 
@@ -175,6 +176,10 @@ class SessionEdit {
   /// False: no travel fee, though the client is far away.
   final bool? travelFee;
 
+  /// The travel fee for the whole session, typed in instead of the one
+  /// worked out from the drive (0: none). Null: as worked out.
+  final double? travelAmount;
+
   /// It ran past its booked time and the extra time was given free.
   final bool overtimeGiven;
 
@@ -187,6 +192,7 @@ class SessionEdit {
       payerId == null &&
       surcharge == null &&
       travelFee == null &&
+      travelAmount == null &&
       !overtimeGiven;
 
   /// The same, with these payer and fee choices.
@@ -194,6 +200,7 @@ class SessionEdit {
     required String? payerId,
     required bool? surcharge,
     required bool? travelFee,
+    double? Function()? travelAmount,
     bool? overtimeGiven,
   }) => SessionEdit(
     start: start,
@@ -204,6 +211,7 @@ class SessionEdit {
     payerId: payerId,
     surcharge: surcharge,
     travelFee: travelFee,
+    travelAmount: travelAmount == null ? this.travelAmount : travelAmount(),
     overtimeGiven: overtimeGiven ?? this.overtimeGiven,
   );
 
@@ -216,6 +224,7 @@ class SessionEdit {
     if (payerId != null) 'payer': payerId,
     if (surcharge != null) 'surcharge': surcharge,
     if (travelFee != null) 'travelFee': travelFee,
+    if (travelAmount != null) 'travelAmount': travelAmount,
     if (overtimeGiven) 'overtimeGiven': true,
   };
 
@@ -232,6 +241,7 @@ class SessionEdit {
     payerId: json['payer'] as String?,
     surcharge: json['surcharge'] as bool?,
     travelFee: json['travelFee'] as bool?,
+    travelAmount: (json['travelAmount'] as num?)?.toDouble(),
     overtimeGiven: json['overtimeGiven'] as bool? ?? false,
   );
 
@@ -246,6 +256,7 @@ class SessionEdit {
       other.payerId == payerId &&
       other.surcharge == surcharge &&
       other.travelFee == travelFee &&
+      other.travelAmount == travelAmount &&
       other.overtimeGiven == overtimeGiven;
 
   @override
@@ -258,6 +269,7 @@ class SessionEdit {
     payerId,
     surcharge,
     travelFee,
+    travelAmount,
     overtimeGiven,
   );
 }
@@ -328,7 +340,7 @@ class ClientCharge {
 }
 
 /// The drive to one of a client's addresses from where travel fees are
-/// measured (Parkville), as Google maps it.
+/// measured (the business address), as Google maps it.
 class TravelMeasure {
   const TravelMeasure({
     required this.from,
@@ -467,7 +479,8 @@ class ClientContact {
     this.signsPolicies = false,
     this.pays = false,
     this.payment,
-    this.taxReceipt = false,
+    this.taxReceipt,
+    this.photos,
   });
 
   final String id;
@@ -487,13 +500,19 @@ class ClientContact {
   /// How they like to pay, if they pay and it's known.
   final PreferredPayment? payment;
 
-  /// They need receipts for their taxes.
-  final bool taxReceipt;
+  /// They need receipts for their taxes: yes, no, or null (not marked).
+  /// Filled in from the policies form they sign.
+  final bool? taxReceipt;
+
+  /// They allow photos of their space to be taken and posted (website,
+  /// social media, …): yes, no, or null (not marked). Filled in from the
+  /// policies form they sign.
+  final bool? photos;
 
   /// "Venmo · tax receipt", or "" if nothing's known.
   String get paysHow => [
     if (payment != null) payment!.label,
-    if (taxReceipt) 'tax receipt',
+    if (taxReceipt == true) 'tax receipt',
   ].join(' · ');
 
   ClientContact copyWith({
@@ -506,6 +525,9 @@ class ClientContact {
     PreferredPayment? payment,
     bool clearPayment = false,
     bool? taxReceipt,
+    bool clearTaxReceipt = false,
+    bool? photos,
+    bool clearPhotos = false,
   }) => ClientContact(
     id: id,
     name: name ?? this.name,
@@ -515,7 +537,8 @@ class ClientContact {
     signsPolicies: signsPolicies ?? this.signsPolicies,
     pays: pays ?? this.pays,
     payment: clearPayment ? null : (payment ?? this.payment),
-    taxReceipt: taxReceipt ?? this.taxReceipt,
+    taxReceipt: clearTaxReceipt ? null : (taxReceipt ?? this.taxReceipt),
+    photos: clearPhotos ? null : (photos ?? this.photos),
   );
 
   Map<String, dynamic> toJson() => {
@@ -527,7 +550,8 @@ class ClientContact {
     if (signsPolicies) 'signsPolicies': true,
     if (pays) 'pays': true,
     if (payment != null) 'payment': payment!.name,
-    if (taxReceipt) 'taxReceipt': true,
+    if (taxReceipt != null) 'taxReceipt': taxReceipt,
+    if (photos != null) 'photos': photos,
   };
 
   factory ClientContact.fromJson(Map<String, dynamic> json) => ClientContact(
@@ -539,7 +563,8 @@ class ClientContact {
     signsPolicies: json['signsPolicies'] as bool? ?? false,
     pays: json['pays'] as bool? ?? false,
     payment: PreferredPayment.byName(json['payment']),
-    taxReceipt: json['taxReceipt'] as bool? ?? false,
+    taxReceipt: json['taxReceipt'] as bool?,
+    photos: json['photos'] as bool?,
   );
 }
 
@@ -565,7 +590,8 @@ class SavedAddress {
     this.primarySigns = true,
     this.primaryPays = true,
     this.primaryPayment,
-    this.primaryTaxReceipt = false,
+    this.primaryTaxReceipt,
+    this.primaryPhotos,
     this.billing = const {},
     this.sessionEdits = const {},
     this.charges = const [],
@@ -630,9 +656,11 @@ class SavedAddress {
   /// pays for a parent).
   final bool primaryPays;
 
-  /// How the client likes to pay, and whether they need tax receipts.
+  /// How the client likes to pay, whether they need tax receipts and
+  /// whether photos may be posted (see [ClientContact]).
   final PreferredPayment? primaryPayment;
-  final bool primaryTaxReceipt;
+  final bool? primaryTaxReceipt;
+  final bool? primaryPhotos;
 
   /// Who needs to sign the policies form: contact IDs, and null for the
   /// client themself.
@@ -653,7 +681,35 @@ class SavedAddress {
     pays: primaryPays,
     payment: primaryPayment,
     taxReceipt: primaryTaxReceipt,
+    photos: primaryPhotos,
   );
+
+  /// The same, with contact [contactId]'s (null or [primaryContactId]:
+  /// the client's own) tax receipt and photo choices set.
+  SavedAddress withChoicesOf(
+    String? contactId, {
+    required bool? taxReceipt,
+    required bool? photos,
+  }) => contactId == null || contactId == primaryContactId
+      ? copyWith(
+          primaryTaxReceipt: taxReceipt,
+          clearPrimaryTaxReceipt: taxReceipt == null,
+          primaryPhotos: photos,
+          clearPrimaryPhotos: photos == null,
+        )
+      : copyWith(
+          contacts: [
+            for (final c in contacts)
+              c.id == contactId
+                  ? c.copyWith(
+                      taxReceipt: taxReceipt,
+                      clearTaxReceipt: taxReceipt == null,
+                      photos: photos,
+                      clearPhotos: photos == null,
+                    )
+                  : c,
+          ],
+        );
 
   static const primaryContactId = 'primary';
 
@@ -856,6 +912,7 @@ class SavedAddress {
       primaryPays: primaryPays,
       primaryPayment: primaryPayment,
       primaryTaxReceipt: primaryTaxReceipt,
+      primaryPhotos: primaryPhotos,
       billing: billing,
       sessionEdits: sessionEdits,
       charges: charges,
@@ -892,6 +949,9 @@ class SavedAddress {
     PreferredPayment? primaryPayment,
     bool clearPrimaryPayment = false,
     bool? primaryTaxReceipt,
+    bool clearPrimaryTaxReceipt = false,
+    bool? primaryPhotos,
+    bool clearPrimaryPhotos = false,
     Map<String, SessionBilling>? billing,
     Map<String, SessionEdit>? sessionEdits,
     List<ClientCharge>? charges,
@@ -928,7 +988,12 @@ class SavedAddress {
     primaryPayment: clearPrimaryPayment
         ? null
         : (primaryPayment ?? this.primaryPayment),
-    primaryTaxReceipt: primaryTaxReceipt ?? this.primaryTaxReceipt,
+    primaryTaxReceipt: clearPrimaryTaxReceipt
+        ? null
+        : (primaryTaxReceipt ?? this.primaryTaxReceipt),
+    primaryPhotos: clearPrimaryPhotos
+        ? null
+        : (primaryPhotos ?? this.primaryPhotos),
     billing: billing ?? this.billing,
     sessionEdits: sessionEdits ?? this.sessionEdits,
     charges: charges ?? this.charges,
@@ -971,7 +1036,8 @@ class SavedAddress {
     if (!primarySigns) 'primarySigns': false,
     if (!primaryPays) 'primaryPays': false,
     if (primaryPayment != null) 'primaryPayment': primaryPayment!.name,
-    if (primaryTaxReceipt) 'primaryTaxReceipt': true,
+    if (primaryTaxReceipt != null) 'primaryTaxReceipt': primaryTaxReceipt,
+    if (primaryPhotos != null) 'primaryPhotos': primaryPhotos,
     if (billing.isNotEmpty)
       'billing': {for (final e in billing.entries) e.key: e.value.toJson()},
     if (sessionEdits.isNotEmpty)
@@ -1021,7 +1087,8 @@ class SavedAddress {
     primarySigns: json['primarySigns'] as bool? ?? true,
     primaryPays: json['primaryPays'] as bool? ?? true,
     primaryPayment: PreferredPayment.byName(json['primaryPayment']),
-    primaryTaxReceipt: json['primaryTaxReceipt'] as bool? ?? false,
+    primaryTaxReceipt: json['primaryTaxReceipt'] as bool?,
+    primaryPhotos: json['primaryPhotos'] as bool?,
     billing: {
       for (final e
           in ((json['billing'] as Map<String, dynamic>?) ?? const {}).entries)

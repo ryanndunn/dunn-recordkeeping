@@ -9,6 +9,7 @@ import '../../state/providers.dart';
 import '../../state/session_alarms_provider.dart';
 import '../calendar/calendar_screen.dart' show pickSessionsCalendar;
 import '../clients/client_status.dart' show formatDollars;
+import '../../widgets/place_dialog.dart';
 
 const _dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -56,7 +57,6 @@ class BusinessSettingsSection extends ConsumerWidget {
     final calendars = ref.watch(calendarProvider.select((s) => s.calendars));
     Future<void> set(BusinessSettings b) =>
         ref.read(settingsProvider.notifier).setBusiness(b);
-    final from = biz.travelFrom.split(',').first;
     final calendarName = biz.sessionsCalendarId == null
         ? null
         : calendars
@@ -68,6 +68,36 @@ class BusinessSettingsSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        section('Business'),
+        ListTile(
+          key: const Key('businessAddress'),
+          leading: Icon(
+            biz.address == null || biz.address!.isVerified
+                ? Icons.storefront_outlined
+                : Icons.warning_amber_outlined,
+          ),
+          title: const Text('Business address'),
+          subtitle: Text(
+            biz.address == null
+                ? 'Not set. Travel fees are measured from it.'
+                : biz.address!.isVerified
+                ? biz.address!.address
+                : '${biz.address!.address}\nNot verified. Tap to pick it '
+                      'from Google Maps.',
+          ),
+          trailing: const Icon(Icons.edit_outlined),
+          onTap: () async {
+            final input = await showPlaceDialog(
+              context,
+              title: 'Business address',
+              initialName: biz.address?.label ?? 'Business',
+              initialPlace: biz.address,
+              nameHint: 'e.g. Office',
+            );
+            if (input == null) return;
+            await set(biz.copyWith(address: input.place.relabel(input.name)));
+          },
+        ),
         section('Pricing'),
         SwitchListTile(
           secondary: const Icon(Icons.nightlight_outlined),
@@ -119,32 +149,24 @@ class BusinessSettingsSection extends ConsumerWidget {
           secondary: const Icon(Icons.directions_car_outlined),
           title: const Text('Travel fee'),
           subtitle: Text(
-            'Past a ${biz.freeDriveMinutes}-minute drive from $from, each '
-            'extra mile adds a minute at the client\'s rate, each way. Can '
-            'be turned off for a client or a session.',
+            'Past a ${biz.freeDriveMinutes}-minute drive from the business '
+            'address, each extra minute of driving is billed at the '
+            'client\'s rate, each way. Can be changed on any session not '
+            'billed yet, or turned off for a client.',
           ),
           isThreeLine: true,
           value: biz.travelOn,
           onChanged: (on) => set(biz.copyWith(travelOn: on)),
         ),
         if (biz.travelOn) ...[
-          ListTile(
-            contentPadding: const EdgeInsets.fromLTRB(72, 0, 16, 0),
-            title: const Text('Measured from'),
-            subtitle: Text(biz.travelFrom),
-            trailing: const Icon(Icons.edit_outlined),
-            onTap: () async {
-              final v = await _askText(
-                context,
-                title: 'Measure drives from',
-                initial: biz.travelFrom,
-                hint: 'A town or address, e.g. Parkville, MD',
-              );
-              if (v != null && v.isNotEmpty) {
-                await set(biz.copyWith(travelFrom: v));
-              }
-            },
-          ),
+          if (biz.address == null)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(72, 0, 16, 8),
+              child: Text(
+                'Set the business address above first: drives are measured '
+                'from it.',
+              ),
+            ),
           ListTile(
             contentPadding: const EdgeInsets.fromLTRB(72, 0, 16, 0),
             title: const Text('Free drive time'),

@@ -1,3 +1,4 @@
+import 'place.dart';
 import 'team.dart';
 
 /// Hours open for sessions on one weekday, in minutes after midnight.
@@ -28,7 +29,7 @@ class BusinessSettings {
     this.surchargePerHour = 10,
     this.nightFrom = 17 * 60,
     this.travelOn = true,
-    this.travelFrom = defaultTravelFrom,
+    this.address,
     this.freeDriveMinutes = 30,
     this.sessionsCalendarId,
     this.openHours = defaultOpenHours,
@@ -37,8 +38,6 @@ class BusinessSettings {
     this.stripeFrom,
     this.team = const [],
   });
-
-  static const defaultTravelFrom = 'Parkville, MD';
 
   /// Monday to Friday, 9 to 5 (weekday numbers as in [DateTime.weekday]).
   static const defaultOpenHours = {
@@ -56,13 +55,18 @@ class BusinessSettings {
   /// When night starts on weekdays, in minutes after midnight.
   final int nightFrom;
 
-  /// Charge a travel fee for clients far from [travelFrom].
+  /// Charge a travel fee for clients far from the business [address].
   final bool travelOn;
 
-  /// Where travel fees are measured from (an address Google can find).
-  final String travelFrom;
+  /// The business's address, picked from Google Maps. Travel fees are
+  /// measured from it. Null until it's set in Settings.
+  final Place? address;
 
-  /// How long a drive from [travelFrom] is free.
+  /// Where travel fees are measured from: the business address (empty if
+  /// it isn't set, so no drives are measured).
+  String get travelFrom => address?.address ?? '';
+
+  /// How long a drive from the business address is free.
   final int freeDriveMinutes;
 
   /// The Google calendar sessions are put on, if any.
@@ -90,7 +94,8 @@ class BusinessSettings {
     double? surchargePerHour,
     int? nightFrom,
     bool? travelOn,
-    String? travelFrom,
+    Place? address,
+    bool clearAddress = false,
     int? freeDriveMinutes,
     String? sessionsCalendarId,
     bool clearSessionsCalendar = false,
@@ -105,7 +110,7 @@ class BusinessSettings {
     surchargePerHour: surchargePerHour ?? this.surchargePerHour,
     nightFrom: nightFrom ?? this.nightFrom,
     travelOn: travelOn ?? this.travelOn,
-    travelFrom: travelFrom ?? this.travelFrom,
+    address: clearAddress ? null : (address ?? this.address),
     freeDriveMinutes: freeDriveMinutes ?? this.freeDriveMinutes,
     sessionsCalendarId: clearSessionsCalendar
         ? null
@@ -122,7 +127,7 @@ class BusinessSettings {
     'surchargePerHour': surchargePerHour,
     'nightFrom': nightFrom,
     'travelOn': travelOn,
-    'travelFrom': travelFrom,
+    if (address case final a?) 'address': a.toJson(),
     'freeDriveMinutes': freeDriveMinutes,
     if (sessionsCalendarId != null) 'sessionsCalendarId': sessionsCalendarId,
     'openHours': {
@@ -147,7 +152,9 @@ class BusinessSettings {
           (json['surchargePerHour'] as num?)?.toDouble() ?? d.surchargePerHour,
       nightFrom: (json['nightFrom'] as num?)?.toInt() ?? d.nightFrom,
       travelOn: json['travelOn'] as bool? ?? d.travelOn,
-      travelFrom: json['travelFrom'] as String? ?? d.travelFrom,
+      address: json['address'] is Map<String, dynamic>
+          ? Place.fromJson(json['address'] as Map<String, dynamic>)
+          : null,
       freeDriveMinutes:
           (json['freeDriveMinutes'] as num?)?.toInt() ?? d.freeDriveMinutes,
       sessionsCalendarId: json['sessionsCalendarId'] as String?,

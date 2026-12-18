@@ -1219,15 +1219,18 @@ void main() {
 
       await phone
           .read(leadStatesProvider.notifier)
-          .set(lead.id, const LeadState(LeadStatus.dismissed));
+          .setNotes(lead.id, 'Called, call back Friday');
+      expect(phone.read(openLeadsProvider), hasLength(1));
+      await phone
+          .read(leadStatesProvider.notifier)
+          .setStatus(lead.id, LeadStatus.dismissed);
       await phone.read(syncProvider.notifier).syncNow();
       await mac.read(syncProvider.notifier).syncNow();
       expect(mac.read(leadsProvider).leads.single.id, lead.id);
       expect(mac.read(openLeadsProvider), isEmpty);
-      expect(
-        mac.read(leadStatesProvider.notifier).of(lead.id).status,
-        LeadStatus.dismissed,
-      );
+      final onMac = mac.read(leadStatesProvider.notifier).of(lead.id);
+      expect(onMac.status, LeadStatus.dismissed);
+      expect(onMac.notes, 'Called, call back Friday', reason: 'notes stay');
     });
 
     test('policies form responses mark clients signed, at the agreed rate, '
@@ -1322,6 +1325,20 @@ void main() {
       // Bob signed the $90 form: his rate is now $90.
       expect(on(phone, bob.id).policiesSignedOn, DateTime(2026, 11, 15));
       expect(on(phone, bob.id).hourlyRate, 90);
+      // Tax receipts from the form (Jane no, Bob yes); photos aren't asked
+      // on these forms, so no.
+      expect(
+        (
+          on(phone, jane.id).primaryTaxReceipt,
+          on(phone, jane.id).primaryPhotos,
+        ),
+        (false, false),
+      );
+      expect(on(phone, bob.id).primaryTaxReceipt, isTrue);
+      expect(phone.read(policyProgressProvider(bob.id)).choicesOf(null), (
+        taxReceipt: true,
+        photos: false,
+      ));
       // Carol signed hers (no payment), but nobody has agreed to pay yet.
       expect(on(phone, carol.id).policiesSignedOn, isNull);
       final carolSoFar = phone.read(policyProgressProvider(carol.id));
@@ -1342,6 +1359,8 @@ void main() {
       expect(c.contacts.single.name, 'Dan Lee');
       expect(c.contacts.single.email, 'dan@example.com');
       expect(c.contacts.single.label, 'Pays');
+      expect(c.contacts.single.taxReceipt, isFalse, reason: 'his form');
+      expect(c.contacts.single.photos, isFalse);
       expect(c.policiesSignedOn, DateTime(2026, 11, 16));
       expect(c.hourlyRate, 90);
       expect(phone.read(unmatchedSignaturesProvider), isEmpty);
@@ -1768,6 +1787,21 @@ void main() {
     final c = await mac
         .read(addressesProvider.notifier)
         .add(name: 'Far Client', place: far);
+    // No business address yet: nothing to measure from.
+    await mac.read(travelMeasuresProvider).run();
+    expect(measurer.asked, isEmpty);
+    expect(mac.read(addressesProvider).single.travel, isNull);
+    await mac
+        .read(settingsProvider.notifier)
+        .setBusiness(
+          const BusinessSettings(
+            address: Place(
+              label: 'Office',
+              address: '1 Office Rd, Towson, MD',
+              placeId: 'o',
+            ),
+          ),
+        );
     await mac.read(travelMeasuresProvider).run();
 
     final t = mac.read(addressesProvider).single.travel!;
@@ -1801,8 +1835,8 @@ void main() {
       25,
     );
     expect(measurer.asked, [
-      ('Parkville', '9 Far Rd'),
-      ('9 Far Rd', 'Parkville'),
+      ('1 Office Rd', '9 Far Rd'),
+      ('9 Far Rd', '1 Office Rd'),
     ]);
   });
 
@@ -2463,17 +2497,28 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Upcoming'), findsOneWidget);
       // How Dan pays, and that he needs tax receipts; Carol pays by
-      // check and doesn't.
+      // check and hasn't said.
       expect(find.text('Zelle'), findsOneWidget);
       expect(find.text('Yes'), findsOneWidget);
       expect(find.text('Check'), findsWidgets);
-      expect(find.text('No'), findsWidgets);
+      expect(find.text('Not marked'), findsWidgets);
       expect(find.text('Send pre-pay link'), findsOneWidget);
       final booked = store.loadAddresses().single;
       expect(booked.scheduled, hasLength(2));
       final ahead = booked.scheduled.last;
       expect(ahead.start, DateTime(2026, 11, 20, 9), reason: 'tomorrow, 9 AM');
       expect(booked.sessionEdits[ahead.id]?.payerId, 'p');
+
+      // The client's name isn't a link: Edit session and Edit client are.
+      expect(find.text('Carol Lee'), findsWidgets);
+      await tester.tap(find.text('Edit session').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(BackButton), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit client').first);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Carol Lee'), findsOneWidget);
     });
 
     testWidgets('a session with no date yet is Not scheduled until a day '
@@ -2532,7 +2577,7 @@ void main() {
       expect(find.text('Not scheduled'), findsOneWidget);
       // Carol hasn't said how she pays, or asked for tax receipts.
       expect(find.text('No preference'), findsOneWidget);
-      expect(find.text('No'), findsOneWidget);
+      expect(find.text('Not marked'), findsOneWidget);
       // Its address by name; tapping it shows the full address.
       await tester.tap(find.text('Home'));
       await tester.pumpAndSettle();
