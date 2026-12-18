@@ -40,9 +40,20 @@ class ScheduledJob {
     this.notes = '',
     this.undated = false,
     this.stops = const [],
+    this.team = const [],
+    this.droveSeparately = false,
   });
 
   final String id;
+
+  /// The IDs of the team members going (see [TeamMember]). Empty for a
+  /// session booked before teams, or with no team set up: priced for one
+  /// person.
+  final List<String> team;
+
+  /// The team drove separately, so every phone on it records its drive
+  /// (otherwise only the driver's does).
+  final bool droveSeparately;
 
   /// The client's addresses the session goes to, in order: [mainStop] for
   /// their main address, else the ID of one of [SavedAddress.locations].
@@ -79,6 +90,8 @@ class ScheduledJob {
     String? notes,
     bool? undated,
     List<String>? stops,
+    List<String>? team,
+    bool? droveSeparately,
   }) => ScheduledJob(
     id: id,
     start: start ?? this.start,
@@ -86,6 +99,8 @@ class ScheduledJob {
     notes: notes ?? this.notes,
     undated: undated ?? this.undated,
     stops: stops ?? this.stops,
+    team: team ?? this.team,
+    droveSeparately: droveSeparately ?? this.droveSeparately,
   );
 
   Map<String, dynamic> toJson() => {
@@ -96,6 +111,8 @@ class ScheduledJob {
     if (notes.isNotEmpty) 'notes': notes,
     if (undated) 'undated': true,
     if (stops.isNotEmpty) 'stops': stops,
+    if (team.isNotEmpty) 'team': team,
+    if (droveSeparately) 'apart': true,
   };
 
   factory ScheduledJob.fromJson(Map<String, dynamic> json) => ScheduledJob(
@@ -109,6 +126,8 @@ class ScheduledJob {
       // Briefly, a booking had one other address.
       if (json['locationId'] case final String id) id,
     ],
+    team: [for (final id in json['team'] as List? ?? const []) id as String],
+    droveSeparately: json['apart'] as bool? ?? false,
   );
 }
 

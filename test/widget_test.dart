@@ -425,8 +425,8 @@ void main() {
     expect(saved.defaultPayer.name, 'Dana Smith');
   });
 
-  testWidgets('call, text, email and directions ask which contact or '
-      'address when there are several', (tester) async {
+  testWidgets('call, text, email and directions always ask which contact '
+      'or address', (tester) async {
     tester.view.physicalSize = const Size(420, 2400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -472,17 +472,82 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Call who?'), findsNothing);
 
-    // Only Dana has an email: Email goes straight to her, no question.
+    // Only Dana has an email: Email still asks, showing just her.
     expect(action('Email').onPressed, isNotNull);
     await tester.tap(find.text('Email'));
     await tester.pumpAndSettle();
-    expect(find.text('Email who?'), findsNothing);
+    expect(find.text('Email who?'), findsOneWidget);
+    expect(find.text('dana@example.com'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
 
     // Two addresses: Directions asks which.
     await tester.tap(find.text('Directions'));
     await tester.pumpAndSettle();
     expect(find.text('Directions to which address?'), findsOneWidget);
     expect(find.text('Storage unit'), findsWidgets);
+  });
+
+  testWidgets('a team set up in Settings: the phone asks whose it is, and '
+      'a session for two is priced for two', (tester) async {
+    tester.view.physicalSize = const Size(900, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpApp(tester, _savedPrefs, openLogTrip: false);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    final scroll = find.byType(Scrollable).first;
+
+    Future<void> addMember(String name, {bool usual = false}) async {
+      await tester.scrollUntilVisible(
+        find.text('Add team member'),
+        200,
+        scrollable: scroll,
+      );
+      await tester.tap(find.text('Add team member'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('teamName')), name);
+      if (usual) await tester.tap(find.byKey(const Key('teamDefault')));
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+    }
+
+    await addMember('Alex', usual: true);
+    // The first one in: whose phone is this?
+    expect(find.text('Whose phone is this?'), findsOneWidget);
+    await tester.tap(find.text('Alex').last);
+    await tester.pumpAndSettle();
+    await addMember('Sam');
+    expect(find.text('Whose phone is this?'), findsNothing, reason: 'once');
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('thisDevice')),
+      200,
+      scrollable: scroll,
+    );
+    expect(find.text('This device is Alex\'s'), findsOneWidget);
+
+    // Book Clinic for both.
+    await openClientsTab(tester);
+    await tester.tap(find.text('Clinic'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    CheckboxListTile pick(String who) => tester.widget<CheckboxListTile>(
+      find.widgetWithText(CheckboxListTile, who),
+    );
+    expect(pick('Alex').value, isTrue, reason: 'goes by default');
+    expect(pick('Alex').onChanged, isNull, reason: 'someone has to go');
+    expect(pick('Sam').value, isFalse);
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'Sam'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('× 2 people'), findsOneWidget);
+    expect(
+      find.textContaining('only Alex\'s phone records the drive'),
+      findsOneWidget,
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Add session'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alex & Sam'), findsWidgets);
   });
 
   testWidgets('swiping a trip away asks first', (tester) async {

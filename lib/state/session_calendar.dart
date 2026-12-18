@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/saved_address.dart';
+import '../models/team.dart';
 import '../services/google_account.dart';
 import '../services/google_calendar.dart';
 import '../services/jobs.dart' show formatHours;
@@ -18,21 +19,37 @@ final sessionEventWriterFactoryProvider =
           (client) => GoogleCalendarSource(client),
     );
 
-/// The booking [b] of [client] as it goes on the calendar.
-SessionEvent sessionEventFor(SavedAddress client, ScheduledJob b) {
+/// The booking [b] of [client] as it goes on the calendar. Its [team]
+/// members with an email are guests, so it's on their calendars too.
+SessionEvent sessionEventFor(
+  SavedAddress client,
+  ScheduledJob b, {
+  List<TeamMember> team = const [],
+}) {
   final payer = client.payer(client.sessionEdits[b.id]?.payerId);
   final end = b.end ?? b.start.add(const Duration(hours: 3));
+  final going = teamOn(b, team);
   return SessionEvent(
     bookingId: b.id,
-    title: 'Organizing · ${client.name}',
+    title:
+        'Organizing · ${client.name}'
+        '${going.length > 1 ? ' · Team of ${going.length}' : ''}',
+    guests: [
+      for (final m in going)
+        if (m.email.trim().isNotEmpty) m.email.trim(),
+    ],
     start: b.start,
     end: end,
     location: client.placeOf(b).address,
     description: [
+      if (going.isNotEmpty)
+        'Team: ${teamNames(b, team)}'
+            '${going.length > 1 && b.droveSeparately ? ' (driving separately)' : ''}',
       if (client.stopsOf(b).length > 1)
         'Addresses: ${[for (final l in client.stopsOf(b)) l == null ? client.address : '${l.label}: ${l.address}'].join(' → ')}',
       '${formatHours(end.difference(b.start))} at '
-          '${money(client.hourlyRate)}/hour',
+          '${money(client.hourlyRate)}/hour'
+          '${going.length > 1 ? ' × ${going.length} people' : ''}',
       'Paying: ${payer.name}'
           '${payer.paysHow.isEmpty ? '' : ' (${payer.paysHow})'}',
       if (client.phone.isNotEmpty) 'Phone: ${client.phone}',
@@ -62,6 +79,8 @@ final sessionCalendarProvider =
 /// made, moved and cancelled on this device. Changes wait here until this
 /// device has calendar access, so none are lost.
 class SessionCalendar extends Notifier<SessionCalendarState> {
+  List<TeamMember> get _team => ref.read(settingsProvider).business.team;
+
   static const _key = 'calendar_pending_v1';
   bool _busy = false;
   bool _again = false;
@@ -142,7 +161,10 @@ class SessionCalendar extends Notifier<SessionCalendarState> {
             if (found == null || found.$2.undated) {
               await writer.remove(calendarId, id);
             } else {
-              await writer.put(calendarId, sessionEventFor(found.$1, found.$2));
+              await writer.put(
+                calendarId,
+                sessionEventFor(found.$1, found.$2, team: _team),
+              );
             }
             done.add(id);
           }
@@ -194,7 +216,7 @@ class SessionCalendar extends Notifier<SessionCalendarState> {
     if (writer == null) return;
     try {
       for (final (c, b) in missing) {
-        await writer.addIfNew(calendarId, sessionEventFor(c, b));
+        await writer.addIfNew(calendarId, sessionEventFor(c, b, team: _team));
       }
     } on CalendarReadOnlyException {
       state = SessionCalendarState(waiting: state.waiting, readOnly: true);

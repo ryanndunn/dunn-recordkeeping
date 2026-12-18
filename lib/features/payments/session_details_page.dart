@@ -4,18 +4,21 @@ import 'package:uuid/uuid.dart';
 
 import '../../models/place.dart';
 import '../../models/saved_address.dart';
+import '../../models/team.dart';
 import '../../services/client_jobs.dart';
 import '../../services/club.dart' show longDay;
 import '../../services/jobs.dart' show formatClock, formatHours;
 import '../../state/bookings.dart';
 import '../../state/money_provider.dart';
 import '../../state/providers.dart';
+import '../../state/team_provider.dart';
 import '../../widgets/page_body.dart';
 import '../../widgets/payment_fields.dart';
 import '../../widgets/refresh_all_button.dart';
 import '../clients/client_page.dart';
 import '../clients/client_status.dart';
 import '../sessions/session_badges.dart';
+import '../sessions/team_picker.dart';
 import 'payments_screen.dart' show money;
 import 'send_bill_dialog.dart';
 
@@ -456,6 +459,26 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
     );
   }
 
+  /// Changes who goes to the session (and so its price).
+  Future<void> _pickTeam(SessionRow r) async {
+    final booked = r.session.scheduled!;
+    final picked = await showTeamDialog(
+      context,
+      team: ref.read(teamProvider),
+      picked: booked.team,
+      droveSeparately: booked.droveSeparately,
+    );
+    if (picked == null || !mounted) return;
+    await saveBooking(
+      ref,
+      clientId: r.client.id,
+      job: booked.copyWith(
+        team: picked.team,
+        droveSeparately: picked.team.length > 1 && picked.apart,
+      ),
+    );
+  }
+
   /// Changes which of the client's addresses the booking goes to.
   Future<void> _pickStops(SessionRow r) async {
     final booked = r.session.scheduled!;
@@ -543,6 +566,7 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
     final upcoming = s.state == ClientJobState.upcoming;
     final charge = s.charge;
     final biz = ref.watch(settingsProvider.select((x) => x.business));
+    final team = ref.watch(teamProvider);
     final price = priceOf(r.client, s, biz);
     final muted = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
@@ -1206,17 +1230,34 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
               ].join(' · '),
               edit: _Field.payer,
             ),
+          if (charge == null && s.scheduled != null && team.isNotEmpty)
+            fact(
+              'Team',
+              s.scheduled!.team.isEmpty
+                  ? 'Not picked (priced for 1 person)'
+                  : '${teamNames(s.scheduled!, team)}'
+                        '${s.scheduled!.team.length > 1 ? (s.scheduled!.droveSeparately ? ' · driving separately' : ' · riding together') : ''}',
+              trailing: IconButton(
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                tooltip: 'Change team',
+                visualDensity: VisualDensity.compact,
+                onPressed: _editing == null ? () => _pickTeam(r) : null,
+              ),
+            ),
           if (price != null) ...[
             fact(
               'Time',
               '${formatHours(price.time)} at '
-                  '${money(r.client.hourlyRate)}/hr = ${money(price.base)}',
+                  '${money(r.client.hourlyRate)}/hr'
+                  '${price.people > 1 ? ' × ${peopleText(price.people)}' : ''}'
+                  ' = ${money(price.base)}',
             ),
             if (price.hasSurcharge)
               fact(
                 'Night & weekend',
                 '${formatHours(Duration(minutes: price.nightMinutes))} at '
-                    '${money(biz.surchargePerHour)}/hr = '
+                    '${money(biz.surchargePerHour)}/hr'
+                    '${price.people > 1 ? ' × ${price.people}' : ''} = '
                     '${money(price.surchargeAmount)}'
                     '${price.surchargeOn ? '' : ' (taken off)'}',
                 trailing: Switch(
@@ -1229,7 +1270,8 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
             if (price.hasTravelFee)
               fact(
                 'Travel fee',
-                '${price.extraMinutes} min of driving = '
+                '${price.extraMinutes} min of driving'
+                    '${price.people > 1 ? ' × ${price.people}' : ''} = '
                     '${money(price.travelAmount)}'
                     '${price.travelOn ? '' : ' (taken off)'}',
                 trailing: Switch(

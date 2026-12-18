@@ -1,3 +1,5 @@
+import 'team.dart';
+
 /// Hours open for sessions on one weekday, in minutes after midnight.
 class OpenHours {
   const OpenHours(this.start, this.end);
@@ -33,6 +35,7 @@ class BusinessSettings {
     this.leaveBufferMinutes = 10,
     this.wrapUpMinutes = 15,
     this.stripeFrom,
+    this.team = const [],
   });
 
   static const defaultTravelFrom = 'Parkville, MD';
@@ -79,6 +82,9 @@ class BusinessSettings {
   /// payments from before then don't wait for sessions that aren't in it.
   final DateTime? stripeFrom;
 
+  /// Who goes to sessions, in order: the first of a session's team drives.
+  final List<TeamMember> team;
+
   BusinessSettings copyWith({
     bool? surchargeOn,
     double? surchargePerHour,
@@ -93,6 +99,7 @@ class BusinessSettings {
     int? wrapUpMinutes,
     DateTime? stripeFrom,
     bool clearStripeFrom = false,
+    List<TeamMember>? team,
   }) => BusinessSettings(
     surchargeOn: surchargeOn ?? this.surchargeOn,
     surchargePerHour: surchargePerHour ?? this.surchargePerHour,
@@ -107,6 +114,7 @@ class BusinessSettings {
     leaveBufferMinutes: leaveBufferMinutes ?? this.leaveBufferMinutes,
     wrapUpMinutes: wrapUpMinutes ?? this.wrapUpMinutes,
     stripeFrom: clearStripeFrom ? null : (stripeFrom ?? this.stripeFrom),
+    team: team ?? this.team,
   );
 
   Map<String, dynamic> toJson() => {
@@ -127,6 +135,7 @@ class BusinessSettings {
           '${d.year.toString().padLeft(4, '0')}-'
           '${d.month.toString().padLeft(2, '0')}-'
           '${d.day.toString().padLeft(2, '0')}',
+    if (team.isNotEmpty) 'team': [for (final m in team) m.toJson()],
   };
 
   factory BusinessSettings.fromJson(Map<String, dynamic> json) {
@@ -154,6 +163,10 @@ class BusinessSettings {
       wrapUpMinutes:
           (json['wrapUpMinutes'] as num?)?.toInt() ?? d.wrapUpMinutes,
       stripeFrom: DateTime.tryParse(json['stripeFrom'] as String? ?? ''),
+      team: [
+        for (final m in json['team'] as List? ?? const [])
+          TeamMember.fromJson(m as Map<String, dynamic>),
+      ],
     );
   }
 }

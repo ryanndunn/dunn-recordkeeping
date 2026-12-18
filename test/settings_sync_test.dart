@@ -122,6 +122,18 @@ class MemoryLocalStore implements LocalStore {
   @override
   Future<void> setAutoTripsEnabled(bool on) async => _autoTrips = on;
   bool _alarmsOn = true;
+  String? _teamMember;
+  bool _teamAsked = false;
+  @override
+  String? get teamMemberId => _teamMember;
+  @override
+  bool get teamMemberAsked => _teamAsked;
+  @override
+  Future<void> setTeamMemberId(String? id) async {
+    _teamAsked = true;
+    _teamMember = id;
+  }
+
   @override
   bool get sessionAlarmsOn => _alarmsOn;
   @override

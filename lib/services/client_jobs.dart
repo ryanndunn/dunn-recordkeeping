@@ -2,6 +2,7 @@ import '../models/business_settings.dart';
 import '../models/job.dart';
 import '../models/place.dart';
 import '../models/saved_address.dart';
+import '../models/team.dart';
 import '../models/trip.dart';
 import 'pricing.dart';
 import 'start_point.dart';
@@ -439,6 +440,7 @@ SessionPrice? priceOf(
     surchargeOn: e.edit?.surcharge ?? true,
     extraMinutes: biz.travelOn && !client.noTravelFee ? extra : 0,
     travelOn: e.edit?.travelFee ?? true,
+    people: peopleOn(e.scheduled),
   );
 }
 
@@ -491,14 +493,20 @@ ClientCharge overtimeCharge({
   final night = biz.surchargeOn && (e.edit?.surcharge ?? true)
       ? surchargeMinutes(from, from.add(over), nightFrom: biz.nightFrom)
       : 0;
+  // Each of the team stayed on.
+  final people = peopleOn(e.scheduled);
   final amount = cents(
-    over.inMinutes / 60 * client.hourlyRate + night / 60 * biz.surchargePerHour,
+    (over.inMinutes / 60 * client.hourlyRate +
+            night / 60 * biz.surchargePerHour) *
+        people,
   );
   final day = e.start;
   return ClientCharge(
     id: id,
     date: DateTime(day.year, day.month, day.day),
-    description: 'Extra time on the ${_mdy(day)} session',
+    description:
+        'Extra time on the ${_mdy(day)} session'
+        '${people > 1 ? ' (team of $people)' : ''}',
     amount: amount,
     minutes: over.inMinutes,
     sessionKey: e.billingKeys.first,

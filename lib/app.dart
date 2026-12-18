@@ -11,12 +11,14 @@ import 'features/clients/clients_screen.dart';
 import 'features/leads/leads_screen.dart';
 import 'features/payments/payments_screen.dart';
 import 'features/settings/settings_screen.dart';
+import 'features/settings/team_section.dart' show askWhoseDevice;
 import 'state/calendar_provider.dart';
 import 'state/leads_provider.dart';
 import 'state/providers.dart';
 import 'state/session_alarms_provider.dart';
 import 'state/session_calendar.dart';
 import 'state/stripe_provider.dart';
+import 'state/team_provider.dart';
 import 'state/travel_measures.dart';
 
 class MileageApp extends StatelessWidget {
@@ -119,6 +121,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       await syncJobWatcher(ref.read(localStoreProvider));
       await ref.read(syncProvider.notifier).restore();
       await _sessionsCatchUp(startup: true);
+      await _askWhosePhone();
     });
     _lifecycle = AppLifecycleListener(
       onResume: () async {
@@ -222,9 +225,27 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }
   }
 
+  bool _asking = false;
+
+  /// On a phone, once there's a team: whose phone it is (asked once).
+  Future<void> _askWhosePhone() async {
+    if (_asking || !mounted) return;
+    if (Theme.of(context).platform != TargetPlatform.android) return;
+    _asking = true;
+    try {
+      await askWhoseDevice(context, ref);
+    } finally {
+      _asking = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final newLeads = ref.watch(openLeadsProvider).length;
+    // The team came in from the other device, or was just set up.
+    ref.listen(teamProvider, (before, now) {
+      if ((before?.isEmpty ?? true) && now.isNotEmpty) _askWhosePhone();
+    });
     ref.listen(addressesProvider, (_, _) => _clientsChanged());
     ref.listen(
       settingsProvider.select(

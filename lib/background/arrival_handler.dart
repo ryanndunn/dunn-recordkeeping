@@ -351,7 +351,9 @@ String describeOutcome(StopKind kind, Place place, StopOutcome outcome) {
   };
   final parts = ['Stopped at ${place.label} ($what)'];
   final trip = outcome.trip;
-  if (trip == null) {
+  if (outcome.rodeAlong) {
+    parts.add('rode along to a team session: the driver\'s phone logs it');
+  } else if (trip == null) {
     parts.add('nothing to log');
   } else {
     parts.add('logged ${trip.from.label} → ${trip.to.label}');

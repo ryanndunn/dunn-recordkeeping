@@ -10,6 +10,7 @@ import '../log_trip/log_trip_screen.dart';
 import '../../widgets/place_dialog.dart';
 import '../../widgets/refresh_all_button.dart';
 import 'business_settings_section.dart';
+import 'team_section.dart';
 import 'tracking_activity_page.dart';
 import '../import/import_page.dart';
 import '../../background/job_watcher.dart'
@@ -86,6 +87,7 @@ class SettingsScreen extends ConsumerWidget {
             section('Policies forms'),
             const PolicyFormsSettings(),
           ],
+          TeamSection(section: section),
           BusinessSettingsSection(section: section),
           section('Stripe'),
           const StripeSettings(),

@@ -3,13 +3,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../models/saved_address.dart';
+import '../../models/team.dart';
 import '../../services/client_jobs.dart';
 import '../../services/jobs.dart' show formatClock, formatHours;
 import '../../state/bookings.dart';
 import '../../state/providers.dart';
+import '../../state/team_provider.dart';
 import '../../widgets/ledger_table.dart' show money;
 import '../clients/client_status.dart';
 import 'session_badges.dart' show StopsPicker, placeOfStop;
+import 'team_picker.dart';
 
 const _uuid = Uuid();
 const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -59,6 +62,10 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
   List<String> _stops = const [];
   bool _surcharge = true;
   bool _travelFee = true;
+
+  /// Who goes: those who go by default, to start.
+  late List<String> _team = defaultTeam(ref.read(teamProvider));
+  bool _apart = false;
 
   /// Planned, but the day isn't picked yet.
   bool _undated = false;
@@ -130,6 +137,8 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
       notes: _notes.text.trim(),
       undated: _undated,
       stops: _stops,
+      team: _team,
+      droveSeparately: _team.length > 1 && _apart,
     );
     final payer = _payerId ?? client.defaultPayer.id;
     await saveBooking(
@@ -156,6 +165,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
         if (c.status != ClientStatus.archived) c,
     ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     final biz = ref.watch(settingsProvider.select((s) => s.business));
+    final team = ref.watch(teamProvider);
     final payer = client?.payer(_payerId);
     final price = client == null || !_valid
         ? null
@@ -170,6 +180,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                 end: _at(_end),
                 undated: _undated,
                 stops: _stops,
+                team: _team,
               ),
               edit: SessionEdit(
                 surcharge: _surcharge ? null : false,
@@ -266,6 +277,19 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                   'The end time must be after the start time.',
                   style: TextStyle(color: theme.colorScheme.error),
                 ),
+              if (team.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('Team', style: theme.textTheme.labelLarge),
+                TeamPicker(
+                  team: team,
+                  picked: _team,
+                  droveSeparately: _apart,
+                  onChanged: (p, a) => setState(() {
+                    _team = p;
+                    _apart = a;
+                  }),
+                ),
+              ],
               if (client != null) ...[
                 if (client.locations.isEmpty) ...[
                   const SizedBox(height: 4),
@@ -322,8 +346,9 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                 const SizedBox(height: 12),
                 Text(
                   '${formatHours(price.time)} at '
-                  '${formatDollars(client!.hourlyRate)}/hour = '
-                  '${money(price.base)}',
+                  '${formatDollars(client!.hourlyRate)}/hour'
+                  '${price.people > 1 ? ' × ${peopleText(price.people)}' : ''}'
+                  ' = ${money(price.base)}',
                 ),
                 if (price.hasSurcharge)
                   SwitchListTile(
@@ -337,7 +362,8 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                     ),
                     subtitle: Text(
                       '${formatHours(Duration(minutes: price.nightMinutes))} '
-                      'at ${formatDollars(biz.surchargePerHour)}/hour',
+                      'at ${formatDollars(biz.surchargePerHour)}/hour'
+                      '${price.people > 1 ? ' × ${price.people}' : ''}',
                     ),
                   ),
                 if (price.hasTravelFee)
@@ -349,6 +375,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                     title: Text('Travel fee: ${money(price.travelAmount)}'),
                     subtitle: Text(
                       '${price.extraMinutes} min of driving'
+                      '${price.people > 1 ? ' × ${price.people}' : ''}'
                       '${_farthest(client)}',
                     ),
                   ),

@@ -9,6 +9,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../models/place.dart';
 import '../models/saved_address.dart';
+import '../models/team.dart';
 import '../services/session_alarms.dart';
 import 'providers.dart';
 
@@ -175,12 +176,17 @@ class SessionAlarms {
     final now = _ref.read(clockProvider)();
     // Turned off on this phone: none set (and any set before cancelled).
     final on = store.sessionAlarmsOn;
+    final me = store.teamMemberId;
+    bool goes(ScheduledJob b) => goesTo(b, me);
 
     // Drive times not known yet, measured once and kept.
     final drives = _drives();
     final measurer = _ref.read(routeMeasurerProvider);
     final ahead = on
-        ? bookingsAhead(clients, now)
+        ? [
+            for (final cb in bookingsAhead(clients, now))
+              if (goes(cb.$2)) cb,
+          ]
         : const <(SavedAddress, ScheduledJob)>[];
     var measured = false;
     for (final (c, b) in ahead) {
@@ -206,6 +212,7 @@ class SessionAlarms {
             driveMinutes: (a, b) => drives[_pair(a, b)],
             bufferMinutes: biz.leaveBufferMinutes,
             wrapUpMinutes: biz.wrapUpMinutes,
+            goes: goes,
           );
 
     final plugin = await _plugin();

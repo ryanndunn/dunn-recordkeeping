@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../models/saved_address.dart';
+import '../../models/team.dart';
 import '../../services/client_jobs.dart';
 import '../../widgets/ledger_table.dart';
 import '../../widgets/page_body.dart';
@@ -27,7 +28,11 @@ class SessionTables extends StatelessWidget {
     this.onOpenClient,
     this.hideEmpty = false,
     this.paidLimit,
+    this.team = const [],
   });
+
+  /// The team: with one set up, a Team column says who's going.
+  final List<TeamMember> team;
 
   final List<SessionRow> upcoming;
   final List<SessionRow> toBill;
@@ -68,6 +73,13 @@ class SessionTables extends StatelessWidget {
   /// How the session's payer likes to pay, if set.
   static String _payBy(SessionRow r) =>
       payerOf(r.client, r.session).payment?.label ?? 'No preference';
+
+  /// "Alex & Sam", or blank with no team picked (or for extra work).
+  String _team(SessionRow r) {
+    final b = r.session.scheduled;
+    if (b == null || r.session.isCharge) return '';
+    return teamNames(b, team);
+  }
 
   static String _taxReceipt(SessionRow r) =>
       payerOf(r.client, r.session).taxReceipt ? 'Yes' : 'No';
@@ -153,6 +165,7 @@ class SessionTables extends StatelessWidget {
                 'Rate',
                 'Pays by',
                 'Tax receipt',
+                if (team.isNotEmpty) 'Team',
               ],
               // On a phone, rows are titled by client on Billing, by date
               // on one client's page.
@@ -176,6 +189,7 @@ class SessionTables extends StatelessWidget {
                       '${formatDollars(r.client.hourlyRate)}/hr',
                       _payBy(r),
                       _taxReceipt(r),
+                      if (team.isNotEmpty) _team(r),
                     ],
                     onTap: () => onTap(r),
                     onName: byClient == null ? null : () => byClient(r),

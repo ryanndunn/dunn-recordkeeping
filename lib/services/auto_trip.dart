@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/job.dart';
 import '../models/place.dart';
 import '../models/saved_address.dart';
+import '../models/team.dart';
 import '../models/trip.dart';
 import 'distance_service.dart';
 import 'jobs.dart';
@@ -61,7 +62,12 @@ class StopOutcome {
     this.needsMiles = false,
     this.startedJob,
     this.endedJob,
+    this.rodeAlong = false,
   });
+
+  /// The drive was to or from a team session this phone's person rode
+  /// along on, so it wasn't recorded here (the driver's phone records it).
+  final bool rodeAlong;
 
   /// The drive logged (null if the stop wasn't part of a job).
   final Trip? trip;
@@ -108,6 +114,35 @@ Future<StopOutcome> recordStop({
   if (drive == null) {
     await store.saveJobs(jobs);
     return const StopOutcome();
+  }
+  if (ridesAlong(
+    from: drive.from,
+    to: drive.to,
+    at: arrivedAt,
+    clients: store.loadAddresses(),
+    team: store.loadSettings().business.team,
+    me: store.teamMemberId,
+  )) {
+    // The driver's phone records this drive; the job still starts or
+    // ends here.
+    final before = {for (final j in jobs) j.id: j};
+    final after = applyStop(
+      jobs: jobs,
+      decision: decision,
+      kind: kind,
+      place: place,
+      arrivedAt: arrivedAt,
+      miles: 0,
+      newId: newId,
+    );
+    await store.saveJobs(after);
+    return StopOutcome(
+      rodeAlong: true,
+      startedJob: after.where((j) => !before.containsKey(j.id)).firstOrNull,
+      endedJob: after
+          .where((j) => !j.isActive && (before[j.id]?.isActive ?? false))
+          .firstOrNull,
+    );
   }
 
   var miles = 0.0;

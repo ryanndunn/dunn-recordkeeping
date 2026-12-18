@@ -36,7 +36,12 @@ class SessionPrice {
     this.surchargeOn = true,
     this.extraMinutes = 0,
     this.travelOn = true,
+    this.people = 1,
   });
+
+  /// How many people go: every part of the price is charged for each, as
+  /// each is working (and driving) for the time.
+  final int people;
 
   /// The time billed.
   final Duration time;
@@ -57,7 +62,7 @@ class SessionPrice {
   /// False when the travel fee was taken off this session.
   final bool travelOn;
 
-  double get base => cents(time.inMinutes / 60 * hourlyRate);
+  double get base => cents(time.inMinutes / 60 * hourlyRate * people);
 
   /// True if the session is at surcharge times, charged or not.
   bool get hasSurcharge => nightMinutes > 0 && surchargePerHour > 0;
@@ -66,8 +71,10 @@ class SessionPrice {
   bool get hasTravelFee => extraMinutes > 0;
 
   /// The surcharge, if it applies (charged or not).
-  double get surchargeAmount => cents(nightMinutes / 60 * surchargePerHour);
-  double get travelAmount => travelFee(extraMinutes, hourlyRate);
+  double get surchargeAmount =>
+      cents(nightMinutes / 60 * surchargePerHour * people);
+  double get travelAmount =>
+      cents(travelFee(extraMinutes, hourlyRate) * people);
 
   double get surcharge => hasSurcharge && surchargeOn ? surchargeAmount : 0;
   double get travel => hasTravelFee && travelOn ? travelAmount : 0;

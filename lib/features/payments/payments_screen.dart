@@ -9,6 +9,7 @@ import '../../services/client_jobs.dart';
 import '../../services/ledger.dart';
 import '../../state/money_provider.dart';
 import '../../state/providers.dart';
+import '../../state/team_provider.dart';
 import '../../state/stripe_provider.dart';
 import '../../widgets/page_body.dart';
 import '../../widgets/payment_fields.dart';
@@ -263,6 +264,7 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
               ),
             ),
             SessionTables(
+              team: ref.watch(teamProvider),
               upcoming: upcoming,
               toBill: toBill,
               billed: billed,

@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 import '../../models/place.dart';
 import '../../models/saved_address.dart';
 import '../../state/providers.dart';
+import '../../state/team_provider.dart';
 import '../../widgets/address_search_field.dart';
 import '../../widgets/client_dialog.dart' show looksLikeEmail;
 import '../../widgets/page_body.dart';
@@ -71,8 +72,8 @@ Uri reachUri(ClientContact p, ReachBy by) => switch (by) {
   ReachBy.email => Uri(scheme: 'mailto', path: p.email.trim()),
 };
 
-/// Calls, texts or emails one of [client]'s contacts: the only one who
-/// can be, or a choice of them.
+/// Calls, texts or emails one of [client]'s contacts, always asking which
+/// (even with only one, so the number or address is seen first).
 Future<void> reachClient(
   BuildContext context,
   SavedAddress client,
@@ -80,46 +81,42 @@ Future<void> reachClient(
 ) async {
   final people = reachable(client, by);
   if (people.isEmpty) return;
-  final p = people.length == 1
-      ? people.single
-      : await _choose<ClientContact>(
-          context,
-          title: '${by.label} who?',
-          options: [
-            for (final p in people)
-              (
-                value: p,
-                icon: by.icon,
-                title: p.label.isEmpty ? p.name : '${p.name} · ${p.label}',
-                subtitle: by == ReachBy.email ? p.email : p.phone,
-              ),
-          ],
-        );
+  final p = await _choose<ClientContact>(
+    context,
+    title: '${by.label} who?',
+    options: [
+      for (final p in people)
+        (
+          value: p,
+          icon: by.icon,
+          title: p.label.isEmpty ? p.name : '${p.name} · ${p.label}',
+          subtitle: by == ReachBy.email ? p.email : p.phone,
+        ),
+    ],
+  );
   if (p == null || !context.mounted) return;
   await openClientLink(context, reachUri(p, by));
 }
 
-/// Directions to [client]'s only address, or a choice of them.
+/// Directions to one of [client]'s addresses, always asking which.
 Future<void> directionsToClient(
   BuildContext context,
   SavedAddress client,
 ) async {
   final all = client.allAddresses;
-  final l = all.length == 1
-      ? all.single
-      : await _choose<ClientLocation>(
-          context,
-          title: 'Directions to which address?',
-          options: [
-            for (final l in all)
-              (
-                value: l,
-                icon: Icons.directions_outlined,
-                title: addressTitle(l),
-                subtitle: l.address,
-              ),
-          ],
-        );
+  final l = await _choose<ClientLocation>(
+    context,
+    title: 'Directions to which address?',
+    options: [
+      for (final l in all)
+        (
+          value: l,
+          icon: Icons.directions_outlined,
+          title: addressTitle(l),
+          subtitle: l.address,
+        ),
+    ],
+  );
   if (l == null || !context.mounted) return;
   await openClientLink(context, directionsUri(l.address, l.placeId));
 }
@@ -2209,7 +2206,7 @@ class _LocationEditorState extends State<_LocationEditor> {
 /// for extra work. Each shows the time with the client, what it bills, and
 /// whether it's been billed and paid (clients pre-pay, so upcoming
 /// sessions can be paid too). Tapping one opens its details.
-class _JobsSection extends StatelessWidget {
+class _JobsSection extends ConsumerWidget {
   const _JobsSection({
     required this.client,
     required this.rows,
@@ -2221,7 +2218,7 @@ class _JobsSection extends StatelessWidget {
   final DateTime now;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
@@ -2312,6 +2309,7 @@ class _JobsSection extends StatelessWidget {
             ),
           ),
           SessionTables(
+            team: ref.watch(teamProvider),
             upcoming: upcoming,
             toBill: toBill,
             billed: billed,

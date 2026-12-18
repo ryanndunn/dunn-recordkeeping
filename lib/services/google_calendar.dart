@@ -76,9 +76,13 @@ class SessionEvent {
     required this.end,
     this.location = '',
     this.description = '',
+    this.guests = const [],
   });
 
   final String bookingId;
+
+  /// Email addresses invited (the team going), so it's on their calendars.
+  final List<String> guests;
   final String title;
   final DateTime start;
   final DateTime end;
@@ -226,6 +230,8 @@ class GoogleCalendarSource implements CalendarSource, SessionEventWriter {
     summary: e.title,
     location: e.location,
     description: e.description,
+    // Always sent, so someone taken off the team comes off the event.
+    attendees: [for (final g in e.guests) gcal.EventAttendee(email: g)],
     start: gcal.EventDateTime(dateTime: e.start.toUtc()),
     end: gcal.EventDateTime(dateTime: e.end.toUtc()),
     status: 'confirmed',
@@ -247,11 +253,21 @@ class GoogleCalendarSource implements CalendarSource, SessionEventWriter {
   Future<void> put(String calendarId, SessionEvent e) async {
     final id = sessionEventId(e.bookingId);
     try {
-      await _api.events.patch(_toGoogle(e), calendarId, id);
+      // No emails to the team: the event just shows on their calendars.
+      await _api.events.patch(
+        _toGoogle(e),
+        calendarId,
+        id,
+        sendUpdates: 'none',
+      );
     } on gcal.DetailedApiRequestError catch (err) {
       if (err.status != 404) _rethrow(err);
       try {
-        await _api.events.insert(_toGoogle(e)..id = id, calendarId);
+        await _api.events.insert(
+          _toGoogle(e)..id = id,
+          calendarId,
+          sendUpdates: 'none',
+        );
       } on gcal.DetailedApiRequestError catch (err) {
         _rethrow(err);
       }
@@ -264,6 +280,7 @@ class GoogleCalendarSource implements CalendarSource, SessionEventWriter {
       await _api.events.insert(
         _toGoogle(e)..id = sessionEventId(e.bookingId),
         calendarId,
+        sendUpdates: 'none',
       );
     } on gcal.DetailedApiRequestError catch (err) {
       // 409: it's there, or was removed (cancelled) and stays removed.

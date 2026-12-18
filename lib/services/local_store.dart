@@ -23,6 +23,8 @@ class LocalStore {
   static const _pendingDeletesKey = 'pending_sheet_deletes_v1';
   static const _autoTripsKey = 'auto_trips_enabled_v1';
   static const _alarmsOffKey = 'session_alarms_off_v1';
+  static const _teamMemberKey = 'team_member_v1';
+  static const _teamAskedKey = 'team_member_asked_v1';
   static const _googleEmailKey = 'google_account_email_v1';
   static const _clientDeletionsKey = 'client_deletions_v1';
   // Bump the version when restyleRequests changes, so it runs again.
@@ -48,6 +50,24 @@ class LocalStore {
 
   Future<void> setSessionAlarmsOn(bool on) =>
       _prefs.setBool(_alarmsOffKey, !on);
+
+  /// Which team member this phone belongs to (see [TeamMember]): its
+  /// alarms ring only for their sessions, and it doesn't record drives
+  /// they ride along on. Only on this device; kept when switching Google
+  /// account.
+  String? get teamMemberId => _prefs.getString(_teamMemberKey);
+
+  Future<void> setTeamMemberId(String? id) async {
+    await _prefs.setBool(_teamAskedKey, true);
+    if (id == null) {
+      await _prefs.remove(_teamMemberKey);
+    } else {
+      await _prefs.setString(_teamMemberKey, id);
+    }
+  }
+
+  /// Whether "Whose phone is this?" was answered or skipped here.
+  bool get teamMemberAsked => _prefs.getBool(_teamAskedKey) ?? false;
 
   /// Signed-in Google account, so background uploads use the right one.
   String? get googleEmail => _prefs.getString(_googleEmailKey);

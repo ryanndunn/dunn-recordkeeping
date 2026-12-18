@@ -72,8 +72,13 @@ List<SessionAlarm> sessionAlarms({
   required int? Function(Place from, Place to) driveMinutes,
   required int bufferMinutes,
   required int wrapUpMinutes,
+  bool Function(ScheduledJob booking)? goes,
 }) {
-  final ahead = bookingsAhead(clients, now);
+  // Only sessions this phone's person goes to (see goesTo).
+  final ahead = [
+    for (final cb in bookingsAhead(clients, now))
+      if (goes?.call(cb.$2) ?? true) cb,
+  ];
   final out = <SessionAlarm>[];
   for (final (c, b) in ahead) {
     final from = driveStart(c, b, ahead, home);
