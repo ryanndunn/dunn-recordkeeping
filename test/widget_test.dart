@@ -229,6 +229,14 @@ Future<void> addNewClientContact(
   if (add) await tapNewClientButton(tester, 'Add');
 }
 
+/// Scrolls [finder] to the middle of the screen (clear of the Add session
+/// button), then taps it.
+Future<void> tapCentered(WidgetTester tester, Finder finder) async {
+  await Scrollable.ensureVisible(tester.element(finder), alignment: 0.5);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+}
+
 /// Taps the last [label] button in the new-client form.
 Future<void> tapNewClientButton(WidgetTester tester, String label) async {
   final b = find.widgetWithText(FilledButton, label).last;
@@ -590,10 +598,19 @@ void main() {
     );
     await tester.enterText(find.byKey(const Key('addSessionTravel')), '40');
     await tester.pumpAndSettle();
-    final after = total();
     double dollars(String t) =>
         double.parse(t.replaceAll(RegExp(r'[^0-9.]'), ''));
-    expect(dollars(after) - dollars(before), 40);
+    expect(dollars(total()) - dollars(before), 40);
+    // Bins bought for it: on the bill too.
+    await tester.tap(find.byKey(const Key('addExtra')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('extraWhat')), 'Bins');
+    await tester.enterText(find.byKey(const Key('extraAmount')), '30');
+    await tester.tap(find.widgetWithText(FilledButton, 'Add').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Bins'), findsOneWidget);
+    final after = total();
+    expect(dollars(after) - dollars(before), 70);
     await tester.tap(find.widgetWithText(FilledButton, 'Add session'));
     await tester.pumpAndSettle();
 
@@ -618,6 +635,15 @@ void main() {
       find.textContaining(r'$15.00  (edited)', findRichText: true),
       findsOneWidget,
     );
+
+    // The expense is on the session; removing it asks first.
+    expect(find.text('Bins'), findsOneWidget);
+    await tester.tap(find.byTooltip('Remove Bins'));
+    await tester.pumpAndSettle();
+    expect(find.text('Remove "Bins"?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bins'), findsNothing);
   });
 
   testWidgets('a yes or no can be unmarked, and warns when it isn\'t what '
@@ -1053,7 +1079,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Removing the address keeps the trip.
-    await tester.tap(find.byTooltip('Edit Storage unit'));
+    await tester.tap(find.byTooltip('Open Storage unit'));
     await tester.pumpAndSettle();
     expect(find.text('Large property'), findsOneWidget);
     await tester.ensureVisible(find.byTooltip('Remove this address'));
@@ -1353,6 +1379,35 @@ void main() {
     expect(find.textContaining('No sessions yet'), findsOneWidget);
   });
 
+  testWidgets('addresses and contacts open and close with their arrow', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpApp(tester, _savedPrefs, openLogTrip: false);
+    await tester.tap(find.text('Clinic'));
+    await tester.pumpAndSettle();
+
+    // The client's own contact.
+    expect(find.byIcon(Icons.expand_less), findsNothing);
+    await tapCentered(tester, find.byTooltip('Open Clinic'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Contact name'), findsOneWidget);
+    expect(find.byIcon(Icons.expand_less), findsOneWidget);
+    await tapCentered(tester, find.byTooltip('Close Clinic'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Contact name'), findsNothing);
+
+    // The address.
+    await tapCentered(tester, find.byTooltip('Open Address'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.expand_less), findsOneWidget);
+    await tapCentered(tester, find.byTooltip('Close Address'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.expand_less), findsNothing);
+  });
+
   testWidgets('a client can have more contacts, found by search', (
     tester,
   ) async {
@@ -1373,7 +1428,7 @@ void main() {
       find.widgetWithText(TextField, 'Email (optional)'),
       'not-an-email',
     );
-    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tapCentered(tester, find.widgetWithText(FilledButton, 'Add'));
     await tester.pumpAndSettle();
     expect(find.text('Check the email address'), findsOneWidget);
     await tester.enterText(
@@ -1384,7 +1439,7 @@ void main() {
       find.widgetWithText(TextField, 'Phone (optional)'),
       '(309) 555-0199',
     );
-    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tapCentered(tester, find.widgetWithText(FilledButton, 'Add'));
     await tester.pumpAndSettle();
     expect(find.text('Pat Spouse'), findsOneWidget);
     expect(find.byTooltip('Call Pat Spouse'), findsOneWidget);
@@ -1762,7 +1817,13 @@ void main() {
 
     await tester.tap(find.text('Billing').last);
     await tester.pumpAndSettle();
-    // Opens on sessions: the paid one is under "Paid in 2026".
+    // Opens on Payments; on Sessions the paid one is under "Paid in 2026".
+    expect(
+      find.widgetWithText(FloatingActionButton, 'Add payment'),
+      findsOneWidget,
+    );
+    await tester.tap(find.textContaining('Sessions ('));
+    await tester.pumpAndSettle();
     expect(find.text('Paid in 2026'), findsOneWidget);
     expect(
       find.text('Nothing to bill. Every session is billed or paid.'),

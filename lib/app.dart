@@ -14,6 +14,7 @@ import 'features/settings/settings_screen.dart';
 import 'features/settings/team_section.dart' show askWhoseDevice;
 import 'state/calendar_provider.dart';
 import 'state/leads_provider.dart';
+import 'state/main_tab.dart';
 import 'state/providers.dart';
 import 'state/session_alarms_provider.dart';
 import 'state/session_calendar.dart';
@@ -169,6 +170,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             .show(today, today.add(const Duration(days: 28))),
       );
     }
+    if (startup) {
+      await quietly(
+        () => ref.read(sessionCalendarProvider.notifier).retitleOnce(),
+      );
+    }
     await quietly(() => ref.read(sessionCalendarProvider.notifier).flush());
     await quietly(() => ref.read(sessionAlarmsProvider).reschedule());
     await quietly(() => ref.read(travelMeasuresProvider).run());
@@ -247,6 +253,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       if ((before?.isEmpty ?? true) && now.isNotEmpty) _askWhosePhone();
     });
     ref.listen(addressesProvider, (_, _) => _clientsChanged());
+    // A page asked for a main tab (All clients, from a client's page).
+    ref.listen(mainTabRequestProvider, (_, tab) {
+      if (tab == null) return;
+      _select(tab);
+      ref.read(mainTabRequestProvider.notifier).done();
+    });
     ref.listen(
       settingsProvider.select(
         (s) => (

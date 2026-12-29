@@ -138,6 +138,44 @@ class ScheduledJob {
 const normalSiteMeters = 150.0;
 const largeSiteMeters = 300.0;
 
+/// Something bought for a session and billed with it (bins, labels, a
+/// dumpster), at what it cost.
+class SessionExtra {
+  const SessionExtra({
+    required this.id,
+    required this.description,
+    required this.amount,
+  });
+
+  final String id;
+  final String description;
+
+  /// In dollars.
+  final double amount;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'description': description,
+    'amount': amount,
+  };
+
+  factory SessionExtra.fromJson(Map<String, dynamic> json) => SessionExtra(
+    id: json['id'] as String,
+    description: json['description'] as String? ?? '',
+    amount: (json['amount'] as num?)?.toDouble() ?? 0,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is SessionExtra &&
+      other.id == id &&
+      other.description == description &&
+      other.amount == amount;
+
+  @override
+  int get hashCode => Object.hash(id, description, amount);
+}
+
 /// Corrections and choices for one session, made on its details page (or
 /// when it's added). Null fields keep what was recorded (or booked), or
 /// the usual: the default payer, and fees charged when they apply.
@@ -153,6 +191,7 @@ class SessionEdit {
     this.travelFee,
     this.travelAmount,
     this.overtimeGiven = false,
+    this.extras = const [],
   });
 
   /// When the session with the client started and ended.
@@ -183,6 +222,12 @@ class SessionEdit {
   /// It ran past its booked time and the extra time was given free.
   final bool overtimeGiven;
 
+  /// Things bought for it, billed with it.
+  final List<SessionExtra> extras;
+
+  /// What [extras] come to.
+  double get extrasTotal => extras.fold(0, (s, x) => s + x.amount);
+
   bool get isEmpty =>
       start == null &&
       end == null &&
@@ -193,7 +238,8 @@ class SessionEdit {
       surcharge == null &&
       travelFee == null &&
       travelAmount == null &&
-      !overtimeGiven;
+      !overtimeGiven &&
+      extras.isEmpty;
 
   /// The same, with these payer and fee choices.
   SessionEdit withChoices({
@@ -202,6 +248,7 @@ class SessionEdit {
     required bool? travelFee,
     double? Function()? travelAmount,
     bool? overtimeGiven,
+    List<SessionExtra>? extras,
   }) => SessionEdit(
     start: start,
     end: end,
@@ -213,6 +260,15 @@ class SessionEdit {
     travelFee: travelFee,
     travelAmount: travelAmount == null ? this.travelAmount : travelAmount(),
     overtimeGiven: overtimeGiven ?? this.overtimeGiven,
+    extras: extras ?? this.extras,
+  );
+
+  /// The same, with [extras].
+  SessionEdit withExtras(List<SessionExtra> extras) => withChoices(
+    payerId: payerId,
+    surcharge: surcharge,
+    travelFee: travelFee,
+    extras: extras,
   );
 
   Map<String, dynamic> toJson() => {
@@ -226,6 +282,7 @@ class SessionEdit {
     if (travelFee != null) 'travelFee': travelFee,
     if (travelAmount != null) 'travelAmount': travelAmount,
     if (overtimeGiven) 'overtimeGiven': true,
+    if (extras.isNotEmpty) 'extras': [for (final x in extras) x.toJson()],
   };
 
   factory SessionEdit.fromJson(Map<String, dynamic> json) => SessionEdit(
@@ -243,6 +300,10 @@ class SessionEdit {
     travelFee: json['travelFee'] as bool?,
     travelAmount: (json['travelAmount'] as num?)?.toDouble(),
     overtimeGiven: json['overtimeGiven'] as bool? ?? false,
+    extras: [
+      for (final x in json['extras'] as List? ?? const [])
+        SessionExtra.fromJson(x as Map<String, dynamic>),
+    ],
   );
 
   @override
@@ -257,7 +318,8 @@ class SessionEdit {
       other.surcharge == surcharge &&
       other.travelFee == travelFee &&
       other.travelAmount == travelAmount &&
-      other.overtimeGiven == overtimeGiven;
+      other.overtimeGiven == overtimeGiven &&
+      _sameList(other.extras, extras);
 
   @override
   int get hashCode => Object.hash(
@@ -271,7 +333,16 @@ class SessionEdit {
     travelFee,
     travelAmount,
     overtimeGiven,
+    Object.hashAll(extras),
   );
+}
+
+bool _sameList<T>(List<T> a, List<T> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 /// A bill for work outside a session (looking into something for the

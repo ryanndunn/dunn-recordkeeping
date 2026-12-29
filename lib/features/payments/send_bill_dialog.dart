@@ -4,9 +4,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../models/saved_address.dart';
 import '../../services/client_jobs.dart';
+import '../../services/jobs.dart' show formatClock, formatHours;
+import '../../services/pricing.dart';
 import '../../services/stripe.dart';
 import '../../state/providers.dart';
 import '../../state/stripe_provider.dart';
+import '../../widgets/ledger_table.dart' show money;
 import '../../widgets/page_body.dart';
 import '../../widgets/payment_fields.dart' show parseAmount, amountText;
 import '../clients/client_page.dart' show openClientLink;
@@ -16,8 +19,10 @@ import '../clients/client_status.dart';
 const linkToken = '[payment link]';
 
 /// Asks who to bill for [session] and how (text, email or copy), with a
-/// Stripe payment link when Stripe is connected, then opens the message
-/// ready to send and marks the session billed.
+/// Stripe payment link when Stripe is connected; then shows the whole bill
+/// to check (who, what it's for, the amount, the message) and only once
+/// it's checked makes the link, opens the message ready to send and marks
+/// the session billed.
 Future<void> showSendBillDialog(
   BuildContext context, {
   required String clientId,
@@ -100,6 +105,10 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
 
   /// The message was typed in, so it's no longer rewritten.
   bool _edited = false;
+
+  /// Showing the bill to check before it goes; [_checked] once ticked.
+  bool _reviewing = false;
+  bool _checked = false;
   bool _busy = false;
   String? _error;
 
@@ -165,9 +174,23 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
     );
   }
 
+  /// Checks the amount and moves on to checking the bill.
+  void _review() {
+    final amount = parseAmount(_amount.text);
+    if (amount == null || amount <= 0) {
+      setState(() => _error = 'Enter the amount.');
+      return;
+    }
+    setState(() {
+      _error = null;
+      _reviewing = true;
+      _checked = false;
+    });
+  }
+
   Future<void> _send() async {
     final client = _client;
-    if (client == null) return;
+    if (client == null || !_reviewing || !_checked) return;
     final amount = parseAmount(_amount.text);
     if (amount == null || amount <= 0) {
       setState(() => _error = 'Enter the amount.');
@@ -305,6 +328,9 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
     }
     final people = [client.primaryContact, ...client.contacts];
     final replacing = _linkNeedsReplacing();
+    if (_reviewing) {
+      return _reviewDialog(context, client, billing, stripe, replacing);
+    }
 
     return AlertDialog(
       title: Text('Send bill · ${client.name} · $date'),
@@ -446,7 +472,214 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton.icon(
-          onPressed: _busy ? null : _send,
+          key: const Key('reviewBill'),
+          onPressed: _busy ? null : _review,
+          icon: const Icon(Icons.fact_check_outlined),
+          label: const Text('Review bill'),
+        ),
+      ],
+    );
+  }
+
+  /// The bill as it will go, to check before anything is made or sent.
+  Widget _reviewDialog(
+    BuildContext context,
+    SavedAddress client,
+    SessionBilling billing,
+    bool stripe,
+    bool replacing,
+  ) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final amount = parseAmount(_amount.text) ?? 0;
+    final session = widget.session;
+    final charge = session.charge;
+    final price = charge == null
+        ? priceOf(client, session, ref.read(settingsProvider).business)
+        : null;
+    final start = session.scheduled?.start ?? session.start;
+    final end = session.scheduled?.end ?? session.end;
+    final link = billing.link;
+    final message = _message.text;
+
+    Widget line(String what, String value, {bool bold = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Text(
+              what,
+              style: bold ? const TextStyle(fontWeight: FontWeight.w600) : null,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            value,
+            style: bold ? const TextStyle(fontWeight: FontWeight.w600) : null,
+          ),
+        ],
+      ),
+    );
+    Widget heading(String text) => Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 4),
+      child: Text(text, style: theme.textTheme.titleSmall),
+    );
+    Widget warning(String text, {Key? key}) => Container(
+      key: key,
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.warning_amber, color: theme.colorScheme.onErrorContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(color: theme.colorScheme.onErrorContainer),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final to = [
+      _to.name.isEmpty ? _to.email : _to.name,
+      if (_to.label.isNotEmpty) '(${_to.label})',
+    ].join(' ');
+    final how = switch (_via) {
+      BillVia.text => 'By text to ${_to.phone}',
+      BillVia.email => 'By email to ${_to.email}',
+      BillVia.copy => 'Copied, for you to paste and send',
+    };
+    final pay = !stripe
+        ? 'No payment link: Stripe isn\'t connected.'
+        : link == null
+        ? 'A new Stripe payment link for ${money(amount)} is made when you '
+              'send.'
+        : replacing
+        ? 'A new Stripe link for ${money(amount)} is made, and the '
+              '${money(link.amount)} link sent '
+              '${formatShortDate(link.createdOn)} is turned off.'
+        : 'The Stripe link made ${formatShortDate(link.createdOn)}, for '
+              '${money(link.amount)}.';
+    final differs = price != null && (price.total - amount).abs() >= 0.005;
+
+    return AlertDialog(
+      title: const Text('Check the bill before sending'),
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    heading('To'),
+                    Text(to),
+                    Text(how, style: muted),
+                    heading('For'),
+                    Text(client.name),
+                    Text(
+                      charge != null
+                          ? '${charge.description} · ${formatShortDate(charge.date)}'
+                          : [
+                              'Organizing session · ${formatShortDate(start)}',
+                              if (end != null)
+                                '${formatClock(start)}–${formatClock(end)}',
+                            ].join(' · '),
+                      style: muted,
+                    ),
+                    heading('Amount'),
+                    if (price != null) ..._priceLines(price, line),
+                    if (charge != null)
+                      line(charge.description, money(charge.amount)),
+                    const Divider(height: 12),
+                    line('Billed', money(amount), bold: true),
+                    if (differs)
+                      warning(
+                        'The amount billed (${money(amount)}) isn\'t what the '
+                        'session comes to (${money(price.total)}).',
+                        key: const Key('billAmountDiffers'),
+                      ),
+                    heading('Payment'),
+                    Text(pay),
+                    heading('Message'),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: SelectableText(
+                        message,
+                        key: const Key('billMessage'),
+                      ),
+                    ),
+                    if (stripe && message.contains(linkToken))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          '$linkToken becomes the payment link.',
+                          style: muted,
+                        ),
+                      ),
+                    if (billing.status == BillingStatus.billed)
+                      warning(
+                        'This is already marked billed: this sends the bill again.',
+                      ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        _error!,
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            // Always in view, beside Send.
+            const Divider(height: 16),
+            CheckboxListTile(
+              key: const Key('billChecked'),
+              value: _checked,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text(
+                'I\'ve checked who it goes to, the amount and the message.',
+              ),
+              onChanged: _busy
+                  ? null
+                  : (v) => setState(() => _checked = v ?? false),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy
+              ? null
+              : () => setState(() {
+                  _reviewing = false;
+                  _error = null;
+                }),
+          child: const Text('Back'),
+        ),
+        FilledButton.icon(
+          key: const Key('sendBill'),
+          onPressed: _busy || !_checked ? null : _send,
           icon: _busy
               ? const SizedBox.square(
                   dimension: 16,
@@ -462,7 +695,30 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
       ],
     );
   }
+
+  /// What the session's price is made of, a line each.
+  List<Widget> _priceLines(
+    SessionPrice p,
+    Widget Function(String, String) line,
+  ) => [
+    line(
+      [
+        '${formatHours(p.time)} at ${formatDollars(p.hourlyRate)}/hour',
+        if (p.people > 1) '× ${p.people} people',
+      ].join(' '),
+      money(p.base),
+    ),
+    if (p.surcharge > 0)
+      line('Night and weekend surcharge', money(p.surcharge)),
+    if (p.travel > 0) line('Travel fee', money(p.travel)),
+    for (final x in billingExtras(widget.session))
+      line(x.description, money(x.amount)),
+  ];
 }
+
+/// The extra expenses on [session], billed with it.
+List<SessionExtra> billingExtras(ClientJobEntry session) =>
+    session.edit?.extras ?? const [];
 
 extension on String {
   String ifEmpty(String other) => isEmpty ? other : this;

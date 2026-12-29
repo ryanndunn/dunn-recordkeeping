@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../models/place.dart';
 import '../../models/saved_address.dart';
+import '../../state/main_tab.dart';
 import '../../state/providers.dart';
 import '../../state/team_provider.dart';
 import '../../widgets/address_search_field.dart';
@@ -223,6 +224,13 @@ class _ClientPageState extends ConsumerState<ClientPage> {
     if (id != _id) setState(() => _id = id);
   }
 
+  /// Back to the list of all clients: off this page (wherever it was
+  /// opened from), onto the Clients tab.
+  void _allClients() {
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    ref.read(mainTabRequestProvider.notifier).open(clientsTab);
+  }
+
   Future<void> _delete(SavedAddress c) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -298,7 +306,12 @@ class _ClientPageState extends ConsumerState<ClientPage> {
             left: 0,
             top: 0,
             bottom: 0,
-            child: _ClientSidebar(clients: all, currentId: _id, onPick: _pick),
+            child: _ClientSidebar(
+              clients: all,
+              currentId: _id,
+              onPick: _pick,
+              onAllClients: _allClients,
+            ),
           ),
         ],
       ),
@@ -314,11 +327,15 @@ class _ClientSidebar extends StatefulWidget {
     required this.clients,
     required this.currentId,
     required this.onPick,
+    required this.onAllClients,
   });
 
   final List<SavedAddress> clients;
   final String currentId;
   final void Function(String id) onPick;
+
+  /// Back to the list of all clients.
+  final VoidCallback onAllClients;
 
   @override
   State<_ClientSidebar> createState() => _ClientSidebarState();
@@ -380,6 +397,40 @@ class _ClientSidebarState extends State<_ClientSidebar> {
                 return ListView(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   children: [
+                    // First of all: back to everyone.
+                    names
+                        ? ListTile(
+                            key: const Key('allClients'),
+                            dense: true,
+                            shape: const StadiumBorder(),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                            ),
+                            leading: Icon(
+                              Icons.arrow_back,
+                              color: scheme.primary,
+                            ),
+                            title: Text(
+                              'All clients',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                color: scheme.primary,
+                              ),
+                            ),
+                            onTap: widget.onAllClients,
+                          )
+                        : SizedBox(
+                            width: _railWidth - 1,
+                            child: IconButton(
+                              key: const Key('allClients'),
+                              tooltip: 'All clients',
+                              icon: Icon(
+                                Icons.arrow_back,
+                                color: scheme.primary,
+                              ),
+                              onPressed: widget.onAllClients,
+                            ),
+                          ),
+                    const Divider(height: 8, indent: 8, endIndent: 8),
                     Row(
                       children: [
                         SizedBox(
@@ -1495,31 +1546,32 @@ class _ContactRowState extends State<ContactRow> {
   Widget build(BuildContext context) {
     final p = widget.contact;
     if (_editing) {
-      return _ContactEditor(
-        clientId: widget.clientId,
-        initial: p,
-        policySays: widget.policySays,
-        onCancel: () => setState(() => _editing = false),
-        onSave: (updated) async {
-          setState(() => _editing = false);
-          await widget.onSave(updated);
-        },
-        onRemove: widget.onRemove == null
-            ? null
-            : () async {
-                setState(() => _editing = false);
-                await widget.onRemove!();
-              },
+      return ExpandedHeader(
+        icon: Icons.person_outline,
+        title: p.name,
+        onCollapse: () => setState(() => _editing = false),
+        child: _ContactEditor(
+          clientId: widget.clientId,
+          initial: p,
+          policySays: widget.policySays,
+          onCancel: () => setState(() => _editing = false),
+          onSave: (updated) async {
+            setState(() => _editing = false);
+            await widget.onSave(updated);
+          },
+          onRemove: widget.onRemove == null
+              ? null
+              : () async {
+                  setState(() => _editing = false);
+                  await widget.onRemove!();
+                },
+        ),
       );
     }
     final theme = Theme.of(context);
     final details = [p.phone, p.email].where((x) => x.isNotEmpty).join('\n');
     final note = widget.policyNote;
     final signed = note != null && note.startsWith('Signed');
-    final says = widget.policySays;
-    final differs =
-        says != null &&
-        (p.taxReceipt != says.taxReceipt || p.photos != says.photos);
     final actions = [
       if (p.phone.isNotEmpty)
         IconButton(
@@ -1600,30 +1652,25 @@ class _ContactRowState extends State<ContactRow> {
                 ],
               ),
             ),
-          if (p.taxReceipt != null || p.photos != null || says != null)
+          // Only the open editor warns when these differ from the policy
+          // doc.
+          if (p.taxReceipt != null || p.photos != null)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Row(
                 children: [
                   Icon(
-                    differs ? Icons.warning_amber : Icons.checklist,
+                    Icons.checklist,
                     size: 16,
-                    color: differs
-                        ? theme.colorScheme.error
-                        : theme.colorScheme.secondary,
+                    color: theme.colorScheme.secondary,
                   ),
                   const SizedBox(width: 4),
                   Flexible(
                     child: Text(
-                      [
-                        'Tax receipts: ${yesNoText(p.taxReceipt)}',
-                        'Photos: ${yesNoText(p.photos)}',
-                        if (differs) 'not what the policy doc says',
-                      ].join(' · '),
+                      'Tax receipts: ${yesNoText(p.taxReceipt)} · '
+                      'Photos: ${yesNoText(p.photos)}',
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: differs
-                            ? theme.colorScheme.error
-                            : theme.colorScheme.secondary,
+                        color: theme.colorScheme.secondary,
                       ),
                     ),
                   ),
@@ -1659,9 +1706,17 @@ class _ContactRowState extends State<ContactRow> {
           if (narrow && actions.isNotEmpty) TileActions(children: actions),
         ],
       ),
-      trailing: narrow || actions.isEmpty
-          ? null
-          : Row(mainAxisSize: MainAxisSize.min, children: actions),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!narrow) ...actions,
+          ExpandMarker(
+            expanded: false,
+            name: p.name,
+            onPressed: () => setState(() => _editing = true),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -2124,21 +2179,26 @@ class _LocationRowState extends State<LocationRow> {
   Widget build(BuildContext context) {
     final l = widget.location;
     if (_editing) {
-      return _LocationEditor(
-        initial: l,
-        onCancel: () => setState(() => _editing = false),
-        onSave: (label, place, large) async {
-          setState(() => _editing = false);
-          await widget.onSave(
-            l.copyWith(label: label, place: place, large: large),
-          );
-        },
-        onRemove: widget.onRemove == null
-            ? null
-            : () async {
-                setState(() => _editing = false);
-                await widget.onRemove!();
-              },
+      return ExpandedHeader(
+        icon: Icons.place_outlined,
+        title: addressTitle(l),
+        onCollapse: () => setState(() => _editing = false),
+        child: _LocationEditor(
+          initial: l,
+          onCancel: () => setState(() => _editing = false),
+          onSave: (label, place, large) async {
+            setState(() => _editing = false);
+            await widget.onSave(
+              l.copyWith(label: label, place: place, large: large),
+            );
+          },
+          onRemove: widget.onRemove == null
+              ? null
+              : () async {
+                  setState(() => _editing = false);
+                  await widget.onRemove!();
+                },
+        ),
       );
     }
     final scheme = Theme.of(context).colorScheme;
@@ -2149,11 +2209,6 @@ class _LocationRowState extends State<LocationRow> {
         icon: const Icon(Icons.directions_outlined),
         onPressed: () =>
             openClientLink(context, directionsUri(l.address, l.placeId)),
-      ),
-      IconButton(
-        tooltip: 'Edit ${addressTitle(l)}',
-        icon: const Icon(Icons.edit_outlined),
-        onPressed: () => setState(() => _editing = true),
       ),
     ];
     // On a phone the buttons go under the address, which keeps the width.
@@ -2178,9 +2233,96 @@ class _LocationRowState extends State<LocationRow> {
           if (narrow) TileActions(children: actions),
         ],
       ),
-      trailing: narrow
-          ? null
-          : Row(mainAxisSize: MainAxisSize.min, children: actions),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!narrow) ...actions,
+          ExpandMarker(
+            expanded: false,
+            name: addressTitle(l),
+            onPressed: () => setState(() => _editing = true),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The marker on an address or contact that opens it (a down arrow) or,
+/// once open, closes it again (an up arrow) without saving.
+class ExpandMarker extends StatelessWidget {
+  const ExpandMarker({
+    super.key,
+    required this.expanded,
+    required this.name,
+    required this.onPressed,
+  });
+
+  final bool expanded;
+
+  /// What it opens, for the tooltip.
+  final String name;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: expanded ? 'Close $name' : 'Open $name',
+    icon: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+    onPressed: onPressed,
+  );
+}
+
+/// An open address or contact: its name with the marker that closes it,
+/// over its editor.
+class ExpandedHeader extends StatelessWidget {
+  const ExpandedHeader({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.onCollapse,
+    required this.child,
+  });
+
+  final IconData icon;
+  final String title;
+  final VoidCallback onCollapse;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Material(
+          color: theme.colorScheme.surfaceContainerHighest,
+          child: InkWell(
+            onTap: onCollapse,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+              child: Row(
+                children: [
+                  Icon(icon, color: theme.colorScheme.onSurfaceVariant),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Text(
+                      title.isEmpty ? 'Untitled' : title,
+                      style: theme.textTheme.titleMedium,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  ExpandMarker(
+                    expanded: true,
+                    name: title,
+                    onPressed: onCollapse,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        child,
+      ],
     );
   }
 }

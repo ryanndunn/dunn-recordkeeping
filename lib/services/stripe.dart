@@ -145,6 +145,57 @@ StripePayment? paymentFromCheckout(Map<String, dynamic> s) {
   );
 }
 
+/// A payment link made in the Stripe dashboard (not by the app) that can
+/// still be paid: a bill sent by hand.
+class StripeLink {
+  const StripeLink({
+    required this.id,
+    required this.url,
+    required this.name,
+    this.amount,
+  });
+
+  /// "plink_…".
+  final String id;
+  final String url;
+
+  /// What it's for: its first item's name.
+  final String name;
+
+  /// What it charges, in dollars; null if the payer picks the amount or
+  /// how many.
+  final double? amount;
+
+  /// From the API (with `line_items` expanded). Null for a link the app
+  /// made, or one that isn't active.
+  static StripeLink? fromApi(Map<String, dynamic> l) {
+    if (l['active'] != true) return null;
+    final meta = l['metadata'] is Map ? l['metadata'] as Map : const {};
+    if (meta[linkClientKey] != null) return null;
+    final items =
+        ((l['line_items'] as Map?)?['data'] as List?)
+            ?.whereType<Map<String, dynamic>>()
+            .toList() ??
+        const [];
+    var cents = 0;
+    var fixed = items.isNotEmpty;
+    for (final i in items) {
+      final price = i['price'] is Map ? i['price'] as Map : const {};
+      final adjustable = (i['adjustable_quantity'] as Map?)?['enabled'] == true;
+      if (price['custom_unit_amount'] != null || adjustable) fixed = false;
+      cents += ((i['amount_total'] as num?) ?? 0).toInt();
+    }
+    return StripeLink(
+      id: l['id'] as String,
+      url: l['url'] as String? ?? '',
+      name: items.isEmpty
+          ? 'Payment link'
+          : (items.first['description'] as String? ?? 'Payment link'),
+      amount: fixed && cents > 0 ? cents / 100 : null,
+    );
+  }
+}
+
 /// Metadata keys on payment links the app makes.
 const linkClientKey = 'dunn_client_id';
 const linkSessionKey = 'dunn_session_key';
@@ -176,6 +227,9 @@ abstract class StripeSource {
 
   /// Turns the link off, so it can't be paid.
   Future<void> deactivatePaymentLink(String id);
+
+  /// Payment links made in the Stripe dashboard that can still be paid.
+  Future<List<StripeLink>> openLinks();
 }
 
 /// Stripe's API, with a restricted (read-only) key.
@@ -248,6 +302,31 @@ class StripeApi implements StripeSource {
   @override
   Future<void> deactivatePaymentLink(String id) async {
     await _call('/v1/payment_links/$id', form: {'active': 'false'});
+  }
+
+  @override
+  Future<List<StripeLink>> openLinks() async {
+    final out = <StripeLink>[];
+    String? after;
+    for (var page = 0; page < 20; page++) {
+      final body = await _call(
+        '/v1/payment_links',
+        query: {
+          'limit': '100',
+          'active': 'true',
+          'expand[]': 'data.line_items',
+          'starting_after': ?after,
+        },
+      );
+      final data = (body['data'] as List?) ?? const [];
+      for (final l in data) {
+        final link = StripeLink.fromApi(l as Map<String, dynamic>);
+        if (link != null) out.add(link);
+      }
+      if (body['has_more'] != true || data.isEmpty) break;
+      after = (data.last as Map<String, dynamic>)['id'] as String;
+    }
+    return out;
   }
 
   @override
@@ -340,13 +419,72 @@ bool _sameMoney(double? a, double b) => a != null && (a - b).abs() < 0.005;
     if (!tagged && !hasLink) continue;
     for (final s in sessionsOf(c)) {
       final keys = s.billingKeys;
+      final b = billingFor(c, s);
+      // A link made by hand may be paid more than once: a session paid
+      // by another payment isn't this one's.
+      final paidByOther = b.stripeId != null && b.stripeId != payment.id;
       if ((tagged && keys.contains(payment.sessionKey)) ||
-          (hasLink && billingFor(c, s).link?.id == payment.paymentLink)) {
+          (hasLink && b.link?.id == payment.paymentLink && !paidByOther)) {
         return (client: c, session: s);
       }
     }
   }
   return null;
+}
+
+/// Payment links made in the dashboard that clearly bill one session:
+/// not on any session yet, for a set amount that exactly one session
+/// waiting to be billed (with no link of its own) comes to. A session two
+/// links would fit gets neither.
+List<({StripeLink link, SavedAddress client, ClientJobEntry session})>
+matchOpenLinks(
+  List<StripeLink> links,
+  List<SavedAddress> clients,
+  List<ClientJobEntry> Function(SavedAddress client) sessionsOf,
+  BusinessSettings biz,
+) {
+  final used = {
+    for (final c in clients)
+      for (final b in c.billing.values)
+        if (b.link != null) b.link!.id,
+  };
+  final waiting = [
+    for (final c in clients)
+      if (c.status != ClientStatus.archived)
+        for (final s in sessionsOf(c))
+          if (billingFor(c, s) case final b
+              when b.status == BillingStatus.needToBill && b.link == null)
+            (client: c, session: s, amount: sessionAmount(c, s, biz)),
+  ];
+  final found =
+      <({StripeLink link, SavedAddress client, ClientJobEntry session})>[];
+  for (final l in links) {
+    final amount = l.amount;
+    if (amount == null || used.contains(l.id)) continue;
+    final fits = [
+      for (final w in waiting)
+        if (_sameMoney(w.amount, amount)) w,
+    ];
+    if (fits.length == 1) {
+      found.add((
+        link: l,
+        client: fits.single.client,
+        session: fits.single.session,
+      ));
+    }
+  }
+  // A session two links fit: not clear which bills it.
+  String keyOf(
+    ({StripeLink link, SavedAddress client, ClientJobEntry session}) f,
+  ) => '${f.client.id}|${f.session.billingKeys.first}';
+  final counts = <String, int>{};
+  for (final f in found) {
+    counts[keyOf(f)] = (counts[keyOf(f)] ?? 0) + 1;
+  }
+  return [
+    for (final f in found)
+      if (counts[keyOf(f)] == 1) f,
+  ];
 }
 
 /// What a session bills, as a payment link's name: "Organizing session ·

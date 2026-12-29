@@ -146,6 +146,154 @@ void main() {
     });
   });
 
+  group('payment links made in the dashboard', () {
+    Map<String, dynamic> apiLink(
+      String id, {
+      int cents = 22500,
+      bool active = true,
+      Map<String, String> metadata = const {},
+      bool custom = false,
+    }) => {
+      'id': id,
+      'object': 'payment_link',
+      'active': active,
+      'url': 'https://buy.stripe.com/$id',
+      'metadata': metadata,
+      'line_items': {
+        'data': [
+          {
+            'description': 'Organizing session',
+            'amount_total': custom ? 0 : cents,
+            'price': {
+              'unit_amount': custom ? null : cents,
+              if (custom) 'custom_unit_amount': {'enabled': true},
+            },
+          },
+        ],
+      },
+    };
+
+    test('read from Stripe: active links not made by the app', () async {
+      late Uri asked;
+      final api = StripeApi(
+        'rk_test',
+        client: MockClient((req) async {
+          asked = req.url;
+          return http.Response(
+            jsonEncode({
+              'data': [
+                apiLink('plink_a'),
+                apiLink('plink_app', metadata: {linkClientKey: 'c'}),
+                apiLink('plink_off', active: false),
+                apiLink('plink_any', custom: true),
+              ],
+              'has_more': false,
+            }),
+            200,
+          );
+        }),
+      );
+      final links = await api.openLinks();
+      expect(asked.path, '/v1/payment_links');
+      expect(asked.queryParameters['active'], 'true');
+      expect(asked.queryParametersAll['expand[]'], ['data.line_items']);
+      expect([for (final l in links) l.id], ['plink_a', 'plink_any']);
+      expect(links.first.amount, 225);
+      expect(links.first.name, 'Organizing session');
+      expect(links.first.url, 'https://buy.stripe.com/plink_a');
+      expect(links.last.amount, isNull, reason: 'the payer picks it');
+    });
+
+    test('a link goes on the one session waiting to be billed that '
+        'amount', () {
+      ClientJobEntry booked(String id, int day, {int hours = 3}) =>
+          ClientJobEntry(
+            state: ClientJobState.upcoming,
+            start: DateTime(2026, 12, day, 9),
+            scheduled: ScheduledJob(
+              id: id,
+              start: DateTime(2026, 12, day, 9),
+              end: DateTime(2026, 12, day, 9 + hours),
+            ),
+          );
+      StripeLink link(String id, double? amount) =>
+          StripeLink(id: id, url: 'u', name: 'n', amount: amount);
+      SavedAddress client(
+        String id, [
+        Map<String, SessionBilling> billing = const {},
+      ]) => SavedAddress(
+        id: id,
+        name: id,
+        address: 'a',
+        hourlyRate: 75,
+        billing: billing,
+      );
+      final sessions = {
+        'ann': [booked('a1', 21), booked('a2', 28, hours: 2)],
+        'bob': [booked('b1', 22, hours: 4)],
+      };
+      List<String> match(List<StripeLink> links, List<SavedAddress> cs) => [
+        for (final f in matchOpenLinks(
+          links,
+          cs,
+          (c) => sessions[c.id] ?? const [],
+          const BusinessSettings(),
+        ))
+          '${f.link.id}>${f.session.scheduled!.id}',
+      ];
+
+      final both = [client('ann'), client('bob')];
+      // $225 is Ann's 3 hours, $300 Bob's 4; nothing comes to $500, and a
+      // pay-what-you-want link can't be placed.
+      expect(
+        match([
+          link('l1', 225),
+          link('l2', 300),
+          link('l3', 500),
+          link('l4', null),
+        ], both),
+        ['l1>a1', 'l2>b1'],
+      );
+      // Billed already, or already carrying a link: not again.
+      expect(
+        match(
+          [link('l1', 225)],
+          [
+            client('ann', {
+              'a1': const SessionBilling(status: BillingStatus.billed),
+            }),
+          ],
+        ),
+        isEmpty,
+      );
+      expect(
+        match(
+          [link('l1', 225)],
+          [
+            client('ann', {
+              'a2': SessionBilling(
+                status: BillingStatus.billed,
+                link: SessionPaymentLink(
+                  id: 'l1',
+                  url: 'u',
+                  amount: 150,
+                  createdOn: DateTime(2026, 12, 1),
+                ),
+              ),
+            }),
+          ],
+        ),
+        isEmpty,
+        reason: 'the link is on a session already',
+      );
+      // Two links for one session: not clear which.
+      expect(match([link('l1', 225), link('l9', 225)], both), isEmpty);
+      // Two sessions for the same amount: not clear which.
+      sessions['bob'] = [booked('b1', 22)];
+      expect(match([link('l1', 225)], both), isEmpty);
+    });
+  });
+
   group('which session', () {
     StripePayment pay(double amount) =>
         StripePayment(id: 'cs_x', at: DateTime(2026, 11, 17), amount: amount);

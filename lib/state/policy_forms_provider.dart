@@ -35,6 +35,23 @@ class PolicySignaturesNotifier extends Notifier<List<PolicySignature>> {
           jsonEncode([for (final s in signatures) s.toJson()]),
         );
     await _matchNew();
+    await fillUnmarked();
+  }
+
+  /// Marks every signer's unmarked tax receipt and photo choices as the
+  /// policies form they signed says (e.g. clients who signed before the
+  /// app read those answers).
+  Future<void> fillUnmarked() async {
+    final decisions = ref.read(signatureDecisionsProvider.notifier).decisions;
+    for (final c in ref.read(addressesProvider)) {
+      final filled = withUnmarkedFromPolicies(
+        c,
+        policyProgressOf(c, state, decisions),
+      );
+      if (filled != null) {
+        await ref.read(addressesProvider.notifier).replace(filled);
+      }
+    }
   }
 
   /// Signatures not decided yet: matched by email or name if possible.

@@ -9,7 +9,9 @@ import '../../services/client_jobs.dart';
 import '../../services/club.dart' show longDay;
 import '../../services/jobs.dart' show formatClock, formatHours;
 import '../../state/bookings.dart';
+import '../../services/stripe.dart' show StripeLink;
 import '../../state/money_provider.dart';
+import '../../state/stripe_provider.dart';
 import '../../state/providers.dart';
 import '../../state/team_provider.dart';
 import '../../widgets/page_body.dart';
@@ -20,6 +22,7 @@ import '../clients/client_status.dart';
 import '../../services/pricing.dart' show SessionPrice;
 import '../sessions/add_session_dialog.dart' show travelHelp;
 import '../sessions/session_badges.dart';
+import '../sessions/session_extras.dart';
 import '../sessions/team_picker.dart';
 import 'payments_screen.dart' show money;
 import 'send_bill_dialog.dart';
@@ -209,6 +212,7 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
       travelFee: old.travelFee,
       travelAmount: old.travelAmount,
       overtimeGiven: old.overtimeGiven,
+      extras: old.extras,
     );
     void fail(String message) => setState(() => _error = message);
 
@@ -404,6 +408,60 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
         _end = moved(_end!);
       }
     });
+  }
+
+  /// Picks a payment link made in the Stripe dashboard that bills this
+  /// session: saved on it ("Billed"), and marked paid once it's paid.
+  Future<void> _useStripeLink(SessionRow r) async {
+    final stripe = ref.read(stripeProvider.notifier);
+    await stripe.refresh(force: true);
+    if (!mounted) return;
+    final links = stripe.unusedLinks;
+    final picked = await showDialog<StripeLink>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Which Stripe link bills this session?'),
+        children: [
+          if (links.isEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(24, 8, 24, 16),
+              child: Text(
+                'No payment links made in the Stripe dashboard are waiting '
+                'to be paid.',
+              ),
+            ),
+          for (final l in links)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, l),
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.link),
+                title: Text(l.name),
+                subtitle: Text(
+                  [
+                    l.amount == null
+                        ? 'Payer picks the amount'
+                        : money(l.amount!),
+                    l.url,
+                  ].join('\n'),
+                ),
+              ),
+            ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (picked == null) return;
+    await stripe.attachLink(r.client.id, r.session, picked);
   }
 
   /// The travel fee, and how it came about.
@@ -622,9 +680,32 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
       color: theme.colorScheme.onSurfaceVariant,
     );
 
+    // A section: its title over a strong line; each fact under it is a
+    // row of the table, with a line under it.
     Widget heading(String text) => Padding(
-      padding: const EdgeInsets.fromLTRB(0, 20, 0, 4),
-      child: Text(text, style: theme.textTheme.titleMedium),
+      padding: const EdgeInsets.only(top: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(text, style: theme.textTheme.titleMedium),
+          const SizedBox(height: 6),
+          Divider(height: 2, thickness: 2, color: theme.colorScheme.outline),
+        ],
+      ),
+    );
+    Widget tableRow(Widget child, {VoidCallback? onTap}) => DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: theme.colorScheme.outlineVariant),
+        ),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: child,
+        ),
+      ),
     );
     Widget label(String text) => SizedBox(
       width: 130,
@@ -644,51 +725,65 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
       Widget? trailing,
     }) {
       final plain = edit == null && trailing == null;
-      final row = Row(
-        crossAxisAlignment: plain
-            ? CrossAxisAlignment.start
-            : CrossAxisAlignment.center,
-        children: [
-          if (!narrow) label(name),
-          Expanded(
-            child: Text.rich(
-              TextSpan(
-                text: value,
-                children: [
-                  if (edited)
-                    TextSpan(
-                      text: '  (edited)',
-                      style: TextStyle(color: theme.colorScheme.primary),
-                    ),
-                ],
+      // The pencil (and any other button) right after the value, so it's
+      // clear which fact it changes.
+      final cell = Align(
+        alignment: Alignment.centerLeft,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: plain ? 4 : 0),
+                child: Text.rich(
+                  TextSpan(
+                    text: value,
+                    children: [
+                      if (edited)
+                        TextSpan(
+                          text: '  (edited)',
+                          style: TextStyle(color: theme.colorScheme.primary),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
-          ),
-          ?trailing,
-          if (edit != null)
-            IconButton(
-              icon: const Icon(Icons.edit_outlined, size: 18),
-              tooltip: 'Edit ${name.toLowerCase()}',
-              visualDensity: VisualDensity.compact,
-              onPressed: _editing == null ? () => _begin(edit, r) : null,
-            ),
-        ],
+            ?trailing,
+            if (edit != null)
+              IconButton(
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                tooltip: 'Edit ${name.toLowerCase()}',
+                visualDensity: VisualDensity.compact,
+                onPressed: _editing == null ? () => _begin(edit, r) : null,
+              ),
+          ],
+        ),
       );
+      // Tapping anywhere on an editable row edits it too.
+      final onTap = edit != null && _editing == null
+          ? () => _begin(edit, r)
+          : null;
       if (narrow) {
-        return Padding(
-          padding: EdgeInsets.only(top: 6, bottom: plain ? 2 : 0),
-          child: Column(
+        return tableRow(
+          Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(name, style: small),
-              row,
+              cell,
             ],
           ),
+          onTap: onTap,
         );
       }
-      return Padding(
-        padding: EdgeInsets.symmetric(vertical: plain ? 3 : 0),
-        child: row,
+      return tableRow(
+        Row(
+          children: [
+            label(name),
+            Expanded(child: cell),
+          ],
+        ),
+        onTap: onTap,
       );
     }
 
@@ -1340,6 +1435,36 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
                     : null,
               ),
           ],
+          // Things bought for it, billed with it.
+          if (charge == null)
+            tableRow(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (narrow) Text('Extra expenses', style: small),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (!narrow)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: label('Extra expenses'),
+                        ),
+                      Expanded(
+                        child: SessionExtrasList(
+                          extras: fix?.extras ?? const [],
+                          enabled: true,
+                          onChanged: (x) => _saveEdit(
+                            s,
+                            (fix ?? const SessionEdit()).withExtras(x),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           if (charge == null)
             fact(
               b.status == BillingStatus.paid && b.amount != null
@@ -1348,6 +1473,41 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
               price == null
                   ? (r.amount == null ? 'Not set' : money(r.amount!))
                   : money(price.total),
+            ),
+          // Changed since the link went out: the bill sent is out of date.
+          if (charge == null &&
+              b.status == BillingStatus.billed &&
+              link != null &&
+              price != null &&
+              (price.total - link.amount).abs() >= 0.005)
+            Container(
+              key: const Key('billOutOfDate'),
+              margin: const EdgeInsets.symmetric(vertical: 6),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.errorContainer,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.warning_amber,
+                    color: theme.colorScheme.onErrorContainer,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'The bill sent was for ${money(link.amount)}, but the '
+                      'session now comes to ${money(price.total)}. Resend the '
+                      'bill to send a link for the new amount.',
+                      style: TextStyle(
+                        color: theme.colorScheme.onErrorContainer,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           if (_editing == _Field.payment)
             editor('Paid', [
@@ -1379,6 +1539,14 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
               'Payment link',
               '${money(link.amount)} · sent ${formatShortDate(link.createdOn)}'
                   '\n${link.url}',
+              trailing: b.status == BillingStatus.billed
+                  ? TextButton(
+                      onPressed: () => ref
+                          .read(stripeProvider.notifier)
+                          .detachLink(r.client.id, s),
+                      child: const Text('Not this link'),
+                    )
+                  : null,
             ),
           const SizedBox(height: 16),
           Wrap(
@@ -1403,6 +1571,13 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
                         ? 'Resend bill'
                         : 'Send bill',
                   ),
+                ),
+              if (b.status == BillingStatus.needToBill &&
+                  ref.watch(stripeKeyProvider) != null)
+                OutlinedButton.icon(
+                  onPressed: () => _useStripeLink(r),
+                  icon: const Icon(Icons.link),
+                  label: const Text('Use a Stripe link'),
                 ),
               if (upcoming && booked != null)
                 OutlinedButton.icon(

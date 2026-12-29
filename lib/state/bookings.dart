@@ -21,7 +21,8 @@ Map<String, SessionEdit> _withEdit(
 
 /// Saves booking [job] for client [clientId] (new, or changed), with who
 /// pays and which fees apply ([payerId], [surcharge], [travelFee], and a
-/// travel fee typed in, [travelAmount]) when [choices]. Then puts it on the sessions calendar and
+/// travel fee typed in, [travelAmount]) and what was bought for it
+/// ([extras]) when [choices]. Then puts it on the sessions calendar and
 /// resets the phone's reminders.
 Future<void> saveBooking(
   WidgetRef ref, {
@@ -32,6 +33,7 @@ Future<void> saveBooking(
   bool? surcharge,
   bool? travelFee,
   double? travelAmount,
+  List<SessionExtra> extras = const [],
 }) async {
   final c = _latest(ref, clientId);
   if (c == null) return;
@@ -54,6 +56,7 @@ Future<void> saveBooking(
                     surcharge: surcharge,
                     travelFee: travelFee,
                     travelAmount: () => travelAmount,
+                    extras: extras,
                   ),
                 )
               : null,

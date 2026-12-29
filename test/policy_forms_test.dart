@@ -109,6 +109,41 @@ void main() {
       );
       expect(choices([tax], ['I agree']).taxReceipt, isTrue);
     });
+
+    test('unmarked choices are marked as the signed form says; marked ones '
+        'are kept', () {
+      const tax = 'I am requesting donation receipts for taxes.';
+      PolicySignature signed(String photos, String receipts) =>
+          parsePolicyResponses('Form Responses 3', [
+            ['Timestamp', 'Email', _photos, tax, _sign],
+            ['11/16/2026 18:30:00', 'a@example.com', photos, receipts, 'A'],
+          ]).single;
+      const client = SavedAddress(
+        id: 'c',
+        name: 'Ann',
+        address: '1 Elm St',
+        primaryPhotos: false,
+        contacts: [
+          ClientContact(id: 'k', name: 'Kim'),
+          ClientContact(id: 'z', name: 'Zoe'),
+        ],
+      );
+      final progress = PolicyProgress([
+        (sig: signed('Yes', 'Yes'), contactId: null),
+        (sig: signed('No', 'Yes'), contactId: 'k'),
+      ]);
+      final filled = withUnmarkedFromPolicies(client, progress)!;
+      expect(
+        (filled.primaryTaxReceipt, filled.primaryPhotos),
+        (true, false),
+        reason: 'photos was marked no already',
+      );
+      final kim = filled.contacts.first;
+      expect((kim.taxReceipt, kim.photos), (true, false));
+      final zoe = filled.contacts.last;
+      expect((zoe.taxReceipt, zoe.photos), (null, null), reason: 'unsigned');
+      expect(withUnmarkedFromPolicies(filled, progress), isNull);
+    });
   });
 
   group('whose signature', () {

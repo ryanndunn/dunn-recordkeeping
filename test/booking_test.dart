@@ -411,6 +411,43 @@ void main() {
     expect(biz.copyWith(clearAddress: true).address, isNull);
   });
 
+  test('extra expenses are billed with the session, once', () {
+    final c = SavedAddress(
+      id: 'c',
+      name: 'Ann',
+      address: '1 Elm St',
+      hourlyRate: 75,
+    );
+    final start = DateTime(2026, 12, 2, 9);
+    const bins = SessionExtra(id: 'x1', description: 'Bins', amount: 42.5);
+    const labels = SessionExtra(id: 'x2', description: 'Labels', amount: 7.25);
+    final edit = const SessionEdit(travelAmount: 10, extras: [bins, labels]);
+    final price = priceOf(
+      c,
+      upcoming(start, const Duration(hours: 3), edit: edit),
+      biz,
+    )!;
+    expect(edit.extrasTotal, 49.75);
+    expect(price.extras, 49.75);
+    // $225 for the time, $10 travel, $49.75 bought.
+    expect(price.total, 284.75);
+    expect(
+      SessionEdit.fromJson(
+        jsonDecode(jsonEncode(edit.toJson())) as Map<String, dynamic>,
+      ),
+      edit,
+    );
+    expect(const SessionEdit().toJson().containsKey('extras'), isFalse);
+    final fewer = edit.withExtras(const [bins]);
+    expect(fewer.extras, [bins]);
+    expect(fewer.travelAmount, 10, reason: 'the rest stays');
+    expect(
+      edit.withChoices(payerId: 'p', surcharge: null, travelFee: null).extras,
+      [bins, labels],
+    );
+    expect(const SessionEdit(extras: [bins]).isEmpty, isFalse);
+  });
+
   test('a travel fee typed in replaces the one worked out', () {
     final c = SavedAddress(
       id: 'c',

@@ -5,7 +5,6 @@ import 'package:uuid/uuid.dart';
 
 import '../../models/billing.dart';
 import '../../models/money.dart';
-import '../../services/client_jobs.dart';
 import '../../services/ledger.dart';
 import '../../state/money_provider.dart';
 import '../../state/providers.dart';
@@ -48,7 +47,7 @@ enum _View { sessions, payments, expenses }
 
 class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
   late int _year = ref.read(clockProvider)().year;
-  _View _view = _View.sessions;
+  _View _view = _View.payments;
 
   bool get _expenses => _view == _View.expenses;
 
@@ -126,27 +125,19 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
         if (e.date.year == _year) e,
     ];
     final sessions = ref.watch(allSessionsProvider);
-    bool ahead(SessionRow r) => r.session.state == ClientJobState.upcoming;
-    // Booked ahead: no date yet first, then soonest (paid ahead stays
-    // here until it's on).
-    final upcoming = [
-      for (final r in sessions)
-        if (ahead(r)) r,
-    ]..sort(upcomingOrder);
+    // Each session by its billing, booked ahead or not (upcoming ones are
+    // listed on Clients); paid ahead counts as paid.
     final toBill = [
       for (final r in sessions)
-        if (!ahead(r) && r.status == BillingStatus.needToBill) r,
+        if (r.status == BillingStatus.needToBill) r,
     ];
     final billed = [
       for (final r in sessions)
-        if (!ahead(r) && r.status == BillingStatus.billed) r,
+        if (r.status == BillingStatus.billed) r,
     ];
     final paid = [
       for (final r in sessions)
-        if (!ahead(r) &&
-            r.status == BillingStatus.paid &&
-            r.paidDay.year == _year)
-          r,
+        if (r.status == BillingStatus.paid && r.paidDay.year == _year) r,
     ];
     final income = payments.fold<double>(0, (s, p) => s + p.amount);
     final outgo = spent.fold<double>(0, (s, e) => s + e.amount);
@@ -265,7 +256,6 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
             ),
             SessionTables(
               team: ref.watch(teamProvider),
-              upcoming: upcoming,
               toBill: toBill,
               billed: billed,
               paid: paid,

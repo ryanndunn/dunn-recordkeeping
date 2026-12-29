@@ -191,12 +191,12 @@ void main() {
   test('the calendar event names the team and invites them', () {
     final b = booking('t', ['help', 'lead']);
     final e = sessionEventFor(client([b]), b, team: team);
-    expect(e.title, 'Organizing · Ann · Team of 2');
+    expect(e.title, 'Ann - Organizing · Team of 2');
     expect(e.guests, ['alex@example.com'], reason: 'only those with email');
     expect(e.description, contains('Team: Alex & Sam'));
     expect(e.description, contains('× 2 people'));
     final solo = sessionEventFor(client([b]), b.copyWith(team: ['lead']));
-    expect(solo.title, 'Organizing · Ann');
+    expect(solo.title, 'Ann - Organizing');
   });
 
   test('a removed member still counts, shown as removed', () {

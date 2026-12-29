@@ -303,6 +303,29 @@ PolicyProgress policyProgressOf(
       (sig: s, contactId: decisions[s.id]!.contactId),
 ], required: client.policySigners);
 
+/// [client] with each signer's unmarked tax receipt and photo choices
+/// marked as the policies form they signed says; null if nothing changes.
+/// Choices already marked (even against the form) are kept.
+SavedAddress? withUnmarkedFromPolicies(
+  SavedAddress client,
+  PolicyProgress progress,
+) {
+  var out = client;
+  var changed = false;
+  for (final p in client.everyone) {
+    final who = p.id == SavedAddress.primaryContactId ? null : p.id;
+    final says = progress.choicesOf(who);
+    if (says == null || (p.taxReceipt != null && p.photos != null)) continue;
+    out = out.withChoicesOf(
+      p.id,
+      taxReceipt: p.taxReceipt ?? says.taxReceipt,
+      photos: p.photos ?? says.photos,
+    );
+    changed = true;
+  }
+  return changed ? out : null;
+}
+
 /// [client] with their policies signed on [at]'s day, at the agreed
 /// [rate] if given: active, unless archived (signing doesn't bring them
 /// back).

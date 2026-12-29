@@ -59,10 +59,15 @@ class StripeState {
     this.checking = false,
     this.error,
     this.since,
+    this.openLinks = const [],
   });
 
   /// Paid checkouts since [since], newest first.
   final List<StripePayment> payments;
+
+  /// Payment links made in the Stripe dashboard that can still be paid,
+  /// as last read (not kept between runs).
+  final List<StripeLink> openLinks;
 
   /// The day they were read from, so a new start date reads them again.
   final DateTime? since;
@@ -78,12 +83,14 @@ class StripeState {
     bool? checking,
     String? error,
     bool clearError = false,
+    List<StripeLink>? openLinks,
   }) => StripeState(
     payments: payments ?? this.payments,
     checkedAt: checkedAt ?? this.checkedAt,
     checking: checking ?? this.checking,
     error: clearError ? null : (error ?? this.error),
     since: since,
+    openLinks: openLinks ?? this.openLinks,
   );
 }
 
@@ -160,11 +167,10 @@ class StripeNotifier extends Notifier<StripeState> {
     state = state.copyWith(checking: true, clearError: true);
     try {
       final from = since();
-      final payments = await ref
-          .read(stripeSourceFactoryProvider)(trimmed)
-          .paymentsSince(from);
+      final source = ref.read(stripeSourceFactoryProvider)(trimmed);
+      final payments = await source.paymentsSince(from);
       await ref.read(stripeKeyProvider.notifier).set(trimmed);
-      await _keep(payments, from);
+      await _keep(payments, from, await _readLinks(source));
       return null;
     } on StripeException catch (e) {
       state = state.copyWith(checking: false);
@@ -227,10 +233,9 @@ class StripeNotifier extends Notifier<StripeState> {
     }
     state = state.copyWith(checking: true, clearError: true);
     try {
-      final payments = await ref
-          .read(stripeSourceFactoryProvider)(key)
-          .paymentsSince(from);
-      await _keep(payments, from);
+      final source = ref.read(stripeSourceFactoryProvider)(key);
+      final payments = await source.paymentsSince(from);
+      await _keep(payments, from, await _readLinks(source));
     } on StripeException catch (e) {
       state = state.copyWith(
         checking: false,
@@ -241,9 +246,28 @@ class StripeNotifier extends Notifier<StripeState> {
     }
   }
 
-  Future<void> _keep(List<StripePayment> payments, DateTime since) async {
+  /// Links made in the dashboard; none if they can't be read (the key may
+  /// not be allowed to), which doesn't stop payments being read.
+  Future<List<StripeLink>> _readLinks(StripeSource source) async {
+    try {
+      return await source.openLinks();
+    } on StripeException {
+      return const [];
+    }
+  }
+
+  Future<void> _keep(
+    List<StripePayment> payments,
+    DateTime since, [
+    List<StripeLink> openLinks = const [],
+  ]) async {
     final at = ref.read(clockProvider)();
-    state = StripeState(payments: payments, checkedAt: at, since: since);
+    state = StripeState(
+      payments: payments,
+      checkedAt: at,
+      since: since,
+      openLinks: openLinks,
+    );
     await ref
         .read(localStoreProvider)
         .setStripePaymentsRaw(
@@ -253,7 +277,105 @@ class StripeNotifier extends Notifier<StripeState> {
             'payments': [for (final p in payments) p.toJson()],
           }),
         );
+    await _attachLinks();
     await _matchNew();
+  }
+
+  /// Links made in the dashboard that clearly bill a session: saved on it,
+  /// so it's "Billed", and marked paid when the link is paid.
+  Future<void> _attachLinks() async {
+    // Taken off a session by hand: not put back on one.
+    final setAside = ref.read(stripeDecisionsProvider);
+    final found = matchOpenLinks(
+      [
+        for (final l in state.openLinks)
+          if (!setAside.containsKey(l.id)) l,
+      ],
+      ref.read(addressesProvider),
+      (c) => sessionsOf(c.id),
+      ref.read(settingsProvider).business,
+    );
+    for (final f in found) {
+      await attachLink(f.client.id, f.session, f.link);
+    }
+  }
+
+  /// [link], made in the dashboard, bills [session] of [clientId]'s: saved
+  /// on it ("Billed"), so paying it marks the session paid.
+  Future<void> attachLink(
+    String clientId,
+    ClientJobEntry session,
+    StripeLink link,
+  ) async {
+    final client = ref
+        .read(addressesProvider)
+        .where((c) => c.id == clientId)
+        .firstOrNull;
+    if (client == null) return;
+    final now = ref.read(clockProvider)();
+    await ref
+        .read(addressesProvider.notifier)
+        .replace(
+          withBilling(
+            client,
+            session,
+            SessionBilling(
+              status: BillingStatus.billed,
+              link: SessionPaymentLink(
+                id: link.id,
+                url: link.url,
+                amount:
+                    link.amount ??
+                    sessionAmount(
+                      client,
+                      session,
+                      ref.read(settingsProvider).business,
+                    ) ??
+                    0,
+                createdOn: DateTime(now.year, now.month, now.day),
+              ),
+            ),
+          ),
+        );
+  }
+
+  /// Takes [session]'s payment link off it (back to "Need to bill")
+  /// without turning the link off in Stripe: it was the wrong one. It
+  /// isn't put on a session by itself again (on any device).
+  Future<void> detachLink(String clientId, ClientJobEntry session) async {
+    final client = ref
+        .read(addressesProvider)
+        .where((c) => c.id == clientId)
+        .firstOrNull;
+    if (client == null) return;
+    final billing = billingFor(client, session);
+    final link = billing.link;
+    if (link == null) return;
+    await _decide(link.id, const StripeDecision());
+    await ref
+        .read(addressesProvider.notifier)
+        .replace(
+          withBilling(
+            client,
+            session,
+            billing.status == BillingStatus.billed
+                ? SessionBilling.unbilled
+                : billing.withoutLink(),
+          ),
+        );
+  }
+
+  /// Dashboard links not on any session, to pick from.
+  List<StripeLink> get unusedLinks {
+    final used = {
+      for (final c in ref.read(addressesProvider))
+        for (final b in c.billing.values)
+          if (b.link != null) b.link!.id,
+    };
+    return [
+      for (final l in state.openLinks)
+        if (!used.contains(l.id)) l,
+    ];
   }
 
   /// [clientId]'s sessions, as on their page.

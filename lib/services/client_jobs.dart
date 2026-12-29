@@ -445,6 +445,7 @@ SessionPrice? priceOf(
     extraMinutes: biz.travelOn && !client.noTravelFee ? extra : 0,
     travelOn: e.edit?.travelFee ?? true,
     travelSet: e.edit?.travelAmount,
+    extras: e.edit?.extrasTotal ?? 0,
     people: peopleOn(e.scheduled),
   );
 }

@@ -38,7 +38,12 @@ class SessionPrice {
     this.travelOn = true,
     this.travelSet,
     this.people = 1,
+    this.extras = 0,
   });
+
+  /// Things bought for the session and billed with it, in dollars (once,
+  /// however many people go).
+  final double extras;
 
   /// How many people go: every part of the price is charged for each, as
   /// each is working (and driving) for the time.
@@ -88,5 +93,5 @@ class SessionPrice {
   double get surcharge => hasSurcharge && surchargeOn ? surchargeAmount : 0;
   double get travel => hasTravelFee && travelOn ? travelAmount : 0;
 
-  double get total => cents(base + surcharge + travel);
+  double get total => cents(base + surcharge + travel + extras);
 }

@@ -198,13 +198,13 @@ class SessionTables extends StatelessWidget {
                     onTap: () => onTap(r),
                     // The client cell has its own links.
                     onName: null,
-                    action:
-                        r.session.state == ClientJobState.inProgress ||
-                            (r.session.state == ClientJobState.upcoming &&
-                                !ahead)
+                    // Upcoming ones get a pre-pay link to send.
+                    action: r.session.state == ClientJobState.inProgress
                         ? null
                         : _sendButton(r),
-                    warn: ahead && needsAttention(r, now),
+                    warn:
+                        r.session.state == ClientJobState.upcoming &&
+                        needsAttention(r, now),
                     widgets: {
                       if (r.session.undated)
                         0: Text(

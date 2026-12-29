@@ -32,7 +32,7 @@ SessionEvent sessionEventFor(
   return SessionEvent(
     bookingId: b.id,
     title:
-        'Organizing · ${client.name}'
+        '${client.name} - Organizing'
         '${going.length > 1 ? ' · Team of ${going.length}' : ''}',
     guests: [
       for (final m in going)
@@ -135,6 +135,19 @@ class SessionCalendar extends Notifier<SessionCalendarState> {
           if (!b.undated && b.start.isAfter(now)) b.id,
     });
     await flush();
+  }
+
+  /// Events are titled "Client - Organizing" now (they were "Organizing ·
+  /// Client"): once, every upcoming one is put again with the new title.
+  static const _titlesKey = 'calendar_titles_v';
+  static const _titlesVersion = '2';
+
+  Future<void> retitleOnce() async {
+    if (_calendarId == null) return;
+    final store = ref.read(localStoreProvider);
+    if (store.recordsRaw(_titlesKey) == _titlesVersion) return;
+    await store.setRecordsRaw(_titlesKey, _titlesVersion);
+    await addAllUpcoming();
   }
 
   /// Sends waiting changes, if this device has calendar access.

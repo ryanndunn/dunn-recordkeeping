@@ -541,6 +541,26 @@ class FakeStripe implements StripeSource {
     );
   }
 
+  /// Payment links made in the Stripe dashboard that can still be paid.
+  final dashboardLinks = <StripeLink>[];
+
+  @override
+  Future<List<StripeLink>> openLinks() async => [...dashboardLinks];
+
+  /// Someone pays dashboard link [l] on [at]: it's used up.
+  void payDashboard(StripeLink l, DateTime at, {String email = ''}) {
+    dashboardLinks.remove(l);
+    payments.add(
+      StripePayment(
+        id: 'cs_${l.id}',
+        at: at,
+        amount: l.amount!,
+        email: email,
+        paymentLink: l.id,
+      ),
+    );
+  }
+
   /// Someone pays link [id] on [at], as Stripe reports it.
   void pay(String id, DateTime at, {String email = '', String name = ''}) {
     final l = links[id]!;
@@ -1383,6 +1403,13 @@ void main() {
       );
       await phone.read(syncProvider.notifier).syncNow();
       expect(on(phone, jane.id).policiesSignedOn, isNull);
+
+      // Her tax receipts unmarked: marked again from her form.
+      await clients.replace(
+        on(phone, jane.id).copyWith(clearPrimaryTaxReceipt: true),
+      );
+      await phone.read(syncProvider.notifier).syncNow();
+      expect(on(phone, jane.id).primaryTaxReceipt, isFalse);
     });
 
     test('unchecking someone who hasn\'t signed completes the client', () async {
@@ -2149,6 +2176,85 @@ void main() {
       expect(phone.read(unmatchedStripeProvider), isEmpty);
     });
 
+    test('a link made in the Stripe dashboard: the session it bills is '
+        'marked billed, then paid', () async {
+      var t = DateTime(2026, 12, 19, 9);
+      DateTime clock() => t;
+      final stripe = FakeStripe();
+      final mac = await device(FakeRemote(), clock: clock, stripe: stripe);
+      await mac.read(syncProvider.notifier).signIn();
+      final clients = mac.read(addressesProvider.notifier);
+      final added = await clients.add(name: 'Bob Jones', place: clinic);
+      await clients.replace(
+        added.copyWith(
+          hourlyRate: 75,
+          scheduled: [
+            // 3 hours: $225; 2 hours: $150.
+            ScheduledJob(
+              id: 'b1',
+              start: DateTime(2026, 12, 21, 11),
+              end: DateTime(2026, 12, 21, 14),
+            ),
+            ScheduledJob(
+              id: 'b2',
+              start: DateTime(2026, 12, 28, 9),
+              end: DateTime(2026, 12, 28, 11),
+            ),
+          ],
+        ),
+      );
+      SavedAddress bob() =>
+          mac.read(addressesProvider).firstWhere((c) => c.id == added.id);
+      final notifier = mac.read(stripeProvider.notifier);
+      const made = StripeLink(
+        id: 'plink_d1',
+        url: 'https://buy.stripe.com/d1',
+        name: 'Organizing',
+        amount: 225,
+      );
+      const other = StripeLink(
+        id: 'plink_d2',
+        url: 'https://buy.stripe.com/d2',
+        name: 'Gift card',
+        amount: 500,
+      );
+      stripe.dashboardLinks.addAll([made, other]);
+
+      expect(await notifier.connect('rk_test'), isNull);
+      final b1 = bob().billing['b1']!;
+      expect(b1.status, BillingStatus.billed);
+      expect(b1.link!.id, 'plink_d1');
+      expect(b1.link!.amount, 225);
+      expect(bob().billing.containsKey('b2'), isFalse);
+      expect([for (final l in notifier.unusedLinks) l.id], ['plink_d2']);
+      expect(notifier.billsOut, isTrue, reason: 'watched until paid');
+
+      // Not this link: back to Need to bill, and not put back.
+      ClientJobEntry session(String id) => notifier
+          .sessionsOf(added.id)
+          .firstWhere((s) => s.scheduled?.id == id);
+      await notifier.detachLink(added.id, session('b1'));
+      expect(
+        bob().billing['b1']?.status ?? BillingStatus.needToBill,
+        BillingStatus.needToBill,
+      );
+      await notifier.refresh(force: true);
+      expect(bob().billing['b1']?.link, isNull);
+      // Picked by hand, it goes on.
+      await notifier.attachLink(added.id, session('b1'), made);
+      expect(bob().billing['b1']!.link!.id, 'plink_d1');
+
+      // Paid by someone the app doesn't know: still exactly session b1.
+      stripe.payDashboard(made, DateTime(2026, 12, 19, 18), email: 'x@y.com');
+      t = t.add(StripeNotifier.refreshEvery);
+      await notifier.refresh(force: true);
+      final paid = bob().billing['b1']!;
+      expect(paid.status, BillingStatus.paid);
+      expect(paid.stripeId, 'cs_plink_d1');
+      expect(paid.amount, 225);
+      expect(mac.read(unmatchedStripeProvider), isEmpty);
+    });
+
     test('turning a link off; then making a new one', () async {
       final stripe = FakeStripe();
       final mac = await device(
@@ -2349,6 +2455,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Billing'));
       await tester.pumpAndSettle();
+      await openBillingSessions(tester);
       // The section, and the row's billing status.
       expect(find.text('Need to bill'), findsNWidgets(2));
       expect(find.text('Completed'), findsOneWidget);
@@ -2371,8 +2478,42 @@ void main() {
       await tester.tap(find.text('Send bill'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Send bill · Carol Lee'), findsOneWidget);
-      // No phone or email for Carol: copying is the way.
-      await tester.tap(find.widgetWithText(FilledButton, 'Copy bill'));
+      // No phone or email for Carol: copying is the way. First, the
+      // bill to check: nothing goes until it's checked.
+      await tester.tap(find.byKey(const Key('reviewBill')));
+      await tester.pumpAndSettle();
+      expect(find.text('Check the bill before sending'), findsOneWidget);
+      expect(find.text('Copied, for you to paste and send'), findsOneWidget);
+      expect(find.text('2 h 00 m at \$90/hour'), findsOneWidget);
+      expect(find.byKey(const Key('billAmountDiffers')), findsNothing);
+      expect(
+        find.text(
+          'Hi Carol, here\'s the bill for your organizing session on '
+          '11/13/26 (\$180). Thank you!',
+        ),
+        findsOneWidget,
+      );
+      FilledButton send() =>
+          tester.widget<FilledButton>(find.byKey(const Key('sendBill')));
+      expect(send().onPressed, isNull);
+      // Back to change the amount: the review says it's not the price.
+      await tester.tap(find.text('Back'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Amount'), '150');
+      await tester.tap(find.byKey(const Key('reviewBill')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('billAmountDiffers')), findsOneWidget);
+      expect(send().onPressed, isNull, reason: 'ticked again each time');
+      await tester.tap(find.text('Back'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Amount'), '180');
+      await tester.tap(find.byKey(const Key('reviewBill')));
+      await tester.pumpAndSettle();
+      expect(copied, isNull, reason: 'nothing sent yet');
+      expect(store.loadAddresses().single.billing, isEmpty);
+      await tester.tap(find.byKey(const Key('billChecked')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sendBill')));
       await tester.pumpAndSettle();
       expect(
         copied,
@@ -2388,6 +2529,148 @@ void main() {
   });
 
   group('Booking ahead', () {
+    testWidgets('Billing opens on Payments; a session paid ahead is under '
+        'Paid', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final store = MemoryLocalStore();
+      await store.saveAddresses([
+        SavedAddress(
+          id: 'c1',
+          name: 'Carol Lee',
+          address: '5 Pine Rd, Parkville, MD',
+          hourlyRate: 80,
+          scheduled: [
+            ScheduledJob(
+              id: 's1',
+              start: DateTime(2026, 11, 23, 9),
+              end: DateTime(2026, 11, 23, 11),
+            ),
+          ],
+          billing: {
+            's1': SessionBilling(
+              status: BillingStatus.paid,
+              method: PaymentMethod.zelle,
+              paidOn: DateTime(2026, 11, 18),
+              amount: 160,
+            ),
+          },
+        ),
+      ]);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localStoreProvider.overrideWithValue(store),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            googleAccountServiceProvider.overrideWithValue(null),
+            placesServiceProvider.overrideWithValue(null),
+            distanceServiceProvider.overrideWithValue(
+              const DemoDistanceService(),
+            ),
+            clockProvider.overrideWithValue(() => DateTime(2026, 11, 19, 9)),
+          ],
+          child: const MileageApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Billing'));
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(FloatingActionButton, 'Add payment'),
+        findsOneWidget,
+      );
+      await openBillingSessions(tester);
+      expect(find.text('Upcoming'), findsNothing);
+      expect(
+        find.text('Nothing to bill. Every session is billed or paid.'),
+        findsOneWidget,
+      );
+      expect(find.text('Paid in 2026'), findsOneWidget);
+      expect(find.text('Scheduled'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Scheduled')).dy,
+        greaterThan(tester.getTopLeft(find.text('Paid in 2026')).dy),
+      );
+    });
+
+    testWidgets('a billed session\'s extra expenses can still be changed, '
+        'and say when the bill sent is out of date', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final store = MemoryLocalStore();
+      await store.saveAddresses([
+        SavedAddress(
+          id: 'c1',
+          name: 'Carol Lee',
+          address: '5 Pine Rd, Parkville, MD',
+          hourlyRate: 80,
+          // A Monday morning: no surcharge.
+          scheduled: [
+            ScheduledJob(
+              id: 's1',
+              start: DateTime(2026, 11, 23, 9),
+              end: DateTime(2026, 11, 23, 11),
+            ),
+          ],
+          // Sent: a link for the 2 hours, $160.
+          billing: {
+            's1': SessionBilling(
+              status: BillingStatus.billed,
+              link: SessionPaymentLink(
+                id: 'plink_1',
+                url: 'https://buy.stripe.com/test_1',
+                amount: 160,
+                createdOn: DateTime(2026, 11, 18),
+              ),
+            ),
+          },
+        ),
+      ]);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localStoreProvider.overrideWithValue(store),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            googleAccountServiceProvider.overrideWithValue(null),
+            placesServiceProvider.overrideWithValue(null),
+            distanceServiceProvider.overrideWithValue(
+              const DemoDistanceService(),
+            ),
+            clockProvider.overrideWithValue(() => DateTime(2026, 11, 19, 9)),
+          ],
+          child: const MileageApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Billing'));
+      await tester.pumpAndSettle();
+      await openBillingSessions(tester);
+      await tester.tap(find.text('Edit session').first);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('billOutOfDate')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('addExtra')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('extraWhat')), 'Bins');
+      await tester.enterText(find.byKey(const Key('extraAmount')), '25');
+      await tester.tap(find.widgetWithText(FilledButton, 'Add').last);
+      await tester.pumpAndSettle();
+      expect(
+        store.loadAddresses().single.sessionEdits['s1']!.extras.single.amount,
+        25,
+      );
+      expect(
+        find.text(
+          'The bill sent was for \$160.00, but the session now comes to '
+          '\$185.00. Resend the bill to send a link for the new amount.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Resend pre-pay link'), findsOneWidget);
+    });
+
     testWidgets('Billing adds sessions and bills for extras; rows open '
         'details and are shaded', (tester) async {
       tester.view.physicalSize = const Size(1200, 2000);
@@ -2438,6 +2721,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Billing'));
       await tester.pumpAndSettle();
+      await openBillingSessions(tester);
 
       // A bill for extra work, by time at Carol's rate.
       await tester.tap(find.text('Bill for extras'));
@@ -2495,7 +2779,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Add session'));
       await tester.pumpAndSettle();
-      expect(find.text('Upcoming'), findsOneWidget);
+      // No Upcoming section on Billing: it's under Need to bill until
+      // it's billed (upcoming sessions are listed on Clients).
+      expect(find.text('Upcoming'), findsNothing);
+      expect(find.text('Scheduled'), findsOneWidget);
       // How Dan pays, and that he needs tax receipts; Carol pays by
       // check and hasn't said.
       expect(find.text('Zelle'), findsOneWidget);
@@ -2519,6 +2806,22 @@ void main() {
       await tester.tap(find.text('Edit client').first);
       await tester.pumpAndSettle();
       expect(find.widgetWithText(AppBar, 'Carol Lee'), findsOneWidget);
+
+      // The sidebar's first button: back to all clients, on the Clients
+      // tab, though the page was opened from Billing.
+      await tester.tap(find.byKey(const Key('allClients')));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Clients'), findsOneWidget);
+      expect(find.widgetWithText(AppBar, 'Carol Lee'), findsNothing);
+      expect(find.text('Upcoming sessions (1)'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Billing'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Billing'), findsOneWidget);
     });
 
     testWidgets('a session with no date yet is Not scheduled until a day '
@@ -2560,6 +2863,7 @@ void main() {
       }
 
       await tab('Billing');
+      await openBillingSessions(tester);
       await tester.tap(
         find.widgetWithText(FloatingActionButton, 'Add session'),
       );
@@ -2606,6 +2910,19 @@ void main() {
       // And on the clients list.
       await tab('Clients');
       expect(find.text('Next session · Tomorrow · 9:00 AM'), findsOneWidget);
+      // Upcoming sessions first, above the clients; tap one for details.
+      expect(find.text('Upcoming sessions (1)'), findsOneWidget);
+      expect(find.text('Tomorrow · 9:00 AM–12:00 PM'), findsOneWidget);
+      expect(find.text('Carol Lee · Home'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Upcoming sessions (1)')).dy,
+        lessThan(tester.getTopLeft(find.text('Clients').last).dy),
+      );
+      await tester.tap(find.text('Tomorrow · 9:00 AM–12:00 PM'));
+      await tester.pumpAndSettle();
+      expect(find.text('Session details'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       await tab('Billing');
       await tester.tap(find.text('Scheduled'));
       await tester.pumpAndSettle();
@@ -2624,9 +2941,10 @@ void main() {
       await tab('Clients');
       expect(find.text('Session not scheduled'), findsOneWidget);
       expect(find.textContaining('Next session'), findsNothing);
+      expect(find.byKey(const Key('upcomingSessions')), findsNothing);
       await tab('Billing');
       expect(find.text('Session details'), findsNothing);
-      expect(find.text('Upcoming'), findsOneWidget);
+      expect(find.text('Not scheduled'), findsOneWidget);
       // Tapping the open tab does the same.
       await tester.tap(find.text('Not scheduled'));
       await tester.pumpAndSettle();
@@ -2681,6 +2999,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await openBillingSessions(tester);
       await tester.tap(
         find.widgetWithText(FloatingActionButton, 'Add session'),
       );
@@ -2743,4 +3062,10 @@ class _OneWayStreets implements RouteMeasurer {
     final home = to.address.startsWith('9 Far') ? 35 : 45;
     return (miles: 30.0, minutes: home);
   }
+}
+
+/// Billing opens on Payments: switches to its Sessions.
+Future<void> openBillingSessions(WidgetTester tester) async {
+  await tester.tap(find.textContaining('Sessions ('));
+  await tester.pumpAndSettle();
 }

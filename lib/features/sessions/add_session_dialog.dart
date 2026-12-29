@@ -14,6 +14,7 @@ import '../../widgets/ledger_table.dart' show money;
 import '../../widgets/payment_fields.dart' show amountText, parseAmount;
 import '../clients/client_status.dart';
 import 'session_badges.dart' show StopsPicker, placeOfStop;
+import 'session_extras.dart';
 import 'team_picker.dart';
 
 const _uuid = Uuid();
@@ -66,6 +67,9 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
 
   /// A travel fee typed in. Blank: the one worked out from the drive.
   final _travel = TextEditingController();
+
+  /// Things bought for it, billed with it.
+  List<SessionExtra> _extras = const [];
 
   /// Who goes: those who go by default, to start.
   late List<String> _team = defaultTeam(ref.read(teamProvider));
@@ -159,6 +163,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
       payerId: payer == client.defaultPayer.id ? null : payer,
       surcharge: _surcharge ? null : false,
       travelAmount: _travelSet,
+      extras: _extras,
     );
     if (mounted) Navigator.of(context).pop(job.id);
   }
@@ -199,6 +204,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
               edit: SessionEdit(
                 surcharge: _surcharge ? null : false,
                 travelAmount: _travelSet,
+                extras: _extras,
               ),
             ),
             biz,
@@ -395,6 +401,16 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                     errorText: _travelBad ? 'Enter an amount, like 25' : null,
                   ),
                   onChanged: (_) => setState(() {}),
+                ),
+                const SizedBox(height: 12),
+                Text('Extra expenses', style: theme.textTheme.labelLarge),
+                Text(
+                  'Things bought for the session, billed with it.',
+                  style: theme.textTheme.bodySmall,
+                ),
+                SessionExtrasList(
+                  extras: _extras,
+                  onChanged: (x) => setState(() => _extras = x),
                 ),
                 const SizedBox(height: 8),
                 Text(
