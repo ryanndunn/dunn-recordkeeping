@@ -28,7 +28,9 @@ import 'package:mileage_log/services/local_store.dart';
 import 'package:mileage_log/services/tracking_log.dart';
 import 'package:mileage_log/services/mileage_sheet.dart';
 import 'package:mileage_log/services/secret_store.dart';
+import 'package:mileage_log/services/google_calendar.dart';
 import 'package:mileage_log/services/settings_sync.dart';
+import 'package:mileage_log/state/session_calendar.dart';
 import 'package:mileage_log/state/providers.dart';
 import 'package:mileage_log/state/club_provider.dart';
 import 'package:mileage_log/models/club_member.dart';
@@ -335,6 +337,12 @@ class FakeSheet implements MileageSheet {
   /// Policies forms' tabs (by tab name), per spreadsheet.
   final policyResponses = <String, Map<String, List<List<String>>>>{};
 
+  /// The spreadsheet's time zone (null: not set).
+  String? timeZone;
+
+  @override
+  Future<String?> readTimeZone(String id) async => timeZone;
+
   @override
   Future<Map<String, List<List<String>>>> readFormTabs(String id) async {
     if (offline) throw const SheetException('offline');
@@ -443,6 +451,9 @@ Future<ProviderContainer> device(
   FakeRemote Function()? remoteOf,
   FakeStripe? stripe,
   RouteMeasurer? measurer,
+
+  /// Writes sessions to the calendar (default: Google's).
+  SessionEventWriter? calendarWriter,
 }) async {
   final container = ProviderContainer(
     overrides: [
@@ -463,6 +474,10 @@ Future<ProviderContainer> device(
         (key) => (stripe ?? FakeStripe())..keysUsed.add(key),
       ),
       if (measurer != null) routeMeasurerProvider.overrideWithValue(measurer),
+      if (calendarWriter != null)
+        sessionEventWriterFactoryProvider.overrideWithValue(
+          (_) => calendarWriter,
+        ),
     ],
   );
   addTearDown(container.dispose);
@@ -1232,9 +1247,12 @@ void main() {
         ['Timestamp', 'Name', 'Phone number'],
         ['11/17/2026 14:03:22', 'Sam Sample', '555-0199'],
       ];
+      // The spreadsheet keeps time in UTC: the lead shows in local time.
+      sheet.timeZone = 'Etc/UTC';
       await phone.read(syncProvider.notifier).syncNow();
       final lead = phone.read(leadsProvider).leads.single;
       expect(lead.name, 'Sam Sample');
+      expect(lead.submittedAt, DateTime.utc(2026, 11, 17, 14, 3, 22).toLocal());
       expect(phone.read(openLeadsProvider), hasLength(1));
 
       await phone
@@ -1528,7 +1546,14 @@ void main() {
       }
       // The spreadsheet has them, and isn't rewritten when nothing changed.
       expect(sheet.paymentRowsBySheet['sheet-1']!.single[5], clubPrice);
-      expect(sheet.expenseRowsBySheet['sheet-1']!.single[1], 'Canva');
+      // With Venmo's fee on Sam's payment, paid by the business.
+      expect([
+        for (final r in sheet.expenseRowsBySheet['sheet-1']!) r[1],
+      ], containsAll(['Canva', 'Venmo']));
+      expect(
+        sheet.expenseRowsBySheet['sheet-1']!.firstWhere((r) => r[1] == 'Venmo'),
+        contains(0.48),
+      );
       final writes = sheet.ledgerWrites;
       await phone.read(syncProvider.notifier).syncNow();
       expect(sheet.ledgerWrites, writes);
@@ -2526,6 +2551,107 @@ void main() {
       );
       expect(find.text('Resend'), findsOneWidget);
     });
+
+    testWidgets('the payment method is picked on the session apart from who '
+        'pays, and a Venmo bill says where to send it', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final store = MemoryLocalStore();
+      await store.saveAddresses([
+        SavedAddress(
+          id: 'c1',
+          name: 'Carol Lee',
+          address: '5 Pine Rd, Parkville, MD',
+          hourlyRate: 90,
+          primaryPayment: PreferredPayment.creditCard,
+          scheduled: [
+            ScheduledJob(
+              id: 's1',
+              start: DateTime(2026, 11, 13, 9),
+              end: DateTime(2026, 11, 13, 11),
+            ),
+          ],
+        ),
+      ]);
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localStoreProvider.overrideWithValue(store),
+            secretStoreProvider.overrideWithValue(MemorySecretStore()),
+            googleAccountServiceProvider.overrideWithValue(null),
+            placesServiceProvider.overrideWithValue(null),
+            distanceServiceProvider.overrideWithValue(
+              const DemoDistanceService(),
+            ),
+            clockProvider.overrideWithValue(() => DateTime(2026, 11, 19, 9)),
+          ],
+          child: const MileageApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Billing'));
+      await tester.pumpAndSettle();
+      await openBillingSessions(tester);
+      await tester.tap(find.text('Edit session').first);
+      await tester.pumpAndSettle();
+
+      // Who pays, and how, are separate rows; how starts as Carol's way.
+      expect(find.text('Carol Lee'), findsWidgets);
+      expect(
+        find.text('Credit card · how Carol Lee likes to pay'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Credit card · how Carol Lee likes to pay'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('payWithPick')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Venmo').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(
+        store.loadAddresses().single.sessionEdits['s1']!.payWith,
+        PreferredPayment.venmo,
+      );
+      expect(find.text('Venmo  (edited)', findRichText: true), findsOneWidget);
+      // Carol still likes to pay by card; only this session changed.
+      expect(
+        store.loadAddresses().single.primaryPayment,
+        PreferredPayment.creditCard,
+      );
+
+      // The bill has no link; with no handle in Settings, the review says.
+      await tester.ensureVisible(find.text('Send bill'));
+      await tester.tap(find.text('Send bill'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Paid by Venmo: no Stripe link.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('reviewBill')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('billNoHandle')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('billChecked')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sendBill')));
+      await tester.pumpAndSettle();
+      expect(
+        copied,
+        'Hi Carol, here\'s the bill for your organizing session on '
+        '11/13/26 (\$180). You can pay by Venmo. Thank you!',
+      );
+    });
   });
 
   group('Booking ahead', () {
@@ -2913,7 +3039,10 @@ void main() {
       // Upcoming sessions first, above the clients; tap one for details.
       expect(find.text('Upcoming sessions (1)'), findsOneWidget);
       expect(find.text('Tomorrow · 9:00 AM–12:00 PM'), findsOneWidget);
-      expect(find.text('Carol Lee · Home'), findsOneWidget);
+      // Under the client's name, which opens them.
+      expect(find.widgetWithText(ListTile, 'Carol Lee').first, findsOneWidget);
+      expect(find.text('1 session'), findsOneWidget);
+      expect(find.text('Home'), findsWidgets);
       expect(
         tester.getTopLeft(find.text('Upcoming sessions (1)')).dy,
         lessThan(tester.getTopLeft(find.text('Clients').last).dy),

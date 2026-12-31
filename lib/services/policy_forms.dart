@@ -189,8 +189,9 @@ bool policyFormIncludesPayment(List<String> header) => header.any((h) {
 /// oldest first. Blank rows are skipped.
 List<PolicySignature> parsePolicyResponses(
   String form,
-  List<List<String>> rows,
-) {
+  List<List<String>> rows, {
+  DateTime Function(DateTime)? toLocal,
+}) {
   if (rows.isEmpty) return const [];
   final header = [for (final h in rows.first) h.trim()];
   final lower = [for (final h in header) h.toLowerCase()];
@@ -211,7 +212,7 @@ List<PolicySignature> parsePolicyResponses(
     out.add(
       PolicySignature(
         id: '$stamp|$e|$name',
-        at: parseFormTimestamp(stamp) ?? DateTime(1970),
+        at: parseFormTimestamp(stamp, toLocal) ?? DateTime(1970),
         form: form,
         email: e,
         signedName: name,

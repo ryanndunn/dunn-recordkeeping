@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mileage_log/models/lead.dart';
+import 'package:mileage_log/services/sheet_time.dart';
 
 void main() {
   const header = [
@@ -38,6 +39,46 @@ void main() {
     expect(pat.heardFrom, 'Instagram');
     // Short rows (unanswered questions at the end) are fine.
     expect(leads.first.help, '');
+  });
+
+  test('times are moved from the spreadsheet\'s time zone to this '
+      'device\'s', () {
+    // 7:00 AM in California is 3:00 PM UTC, whatever the device's zone.
+    final pacific = sheetClock('America/Los_Angeles');
+    expect(
+      pacific(DateTime(2026, 12, 30, 7)),
+      DateTime.utc(2026, 12, 30, 15).toLocal(),
+    );
+    // Summer time: 7:00 AM in California is 2:00 PM UTC.
+    expect(
+      pacific(DateTime(2026, 7, 1, 7)),
+      DateTime.utc(2026, 7, 1, 14).toLocal(),
+    );
+    final eastern = sheetClock('America/New_York');
+    expect(
+      eastern(DateTime(2026, 12, 30, 10)),
+      DateTime.utc(2026, 12, 30, 15).toLocal(),
+    );
+    // No zone, or one that isn't known: left as it is.
+    expect(
+      sheetClock(null)(DateTime(2026, 12, 30, 7)),
+      DateTime(2026, 12, 30, 7),
+    );
+    expect(
+      sheetClock('Nowhere/Else')(DateTime(2026, 12, 30, 7)),
+      DateTime(2026, 12, 30, 7),
+    );
+
+    final leads = parseFormResponses([
+      header,
+      ['12/30/2026 7:05:00', 'Pat Example'],
+    ], toLocal: pacific);
+    expect(
+      leads.single.submittedAt,
+      DateTime.utc(2026, 12, 30, 15, 5).toLocal(),
+    );
+    // Its ID is still the form's own text, so notes and status stay.
+    expect(leads.single.id, '12/30/2026 7:05:00|Pat Example');
   });
 
   test('columns are found by question, in any order', () {

@@ -469,6 +469,18 @@ double? sessionAmount(
 ClientContact payerOf(SavedAddress client, ClientJobEntry e) =>
     client.payer(e.edit?.payerId);
 
+/// How [e] is to be paid: as picked for it, else how its payer likes to
+/// pay (null: not known).
+PreferredPayment? payMethodOf(SavedAddress client, ClientJobEntry e) =>
+    e.edit?.payWith ?? payerOf(client, e).payment;
+
+/// [e] is to be paid by card through Stripe, or it isn't known how: so a
+/// Stripe payment may be matched to it, and its bill carries a link.
+bool paysByStripe(SavedAddress client, ClientJobEntry e) {
+  final m = payMethodOf(client, e);
+  return m == null || m == PreferredPayment.creditCard;
+}
+
 /// How far over its booked time a finished session ran, rounded to 5
 /// minutes, when that's 10 minutes or more and not yet billed or given.
 /// Null otherwise (and when the billed time was corrected by hand).

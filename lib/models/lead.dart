@@ -120,7 +120,13 @@ class LeadState {
 /// The leads in a form responses tab: [rows] with the header row first.
 /// Columns are found by their question, so reordering or adding questions
 /// on the form doesn't break it. Newest first.
-List<Lead> parseFormResponses(List<List<String>> rows) {
+///
+/// [toLocal] moves the form's times (in the spreadsheet's time zone) to
+/// this device's.
+List<Lead> parseFormResponses(
+  List<List<String>> rows, {
+  DateTime Function(DateTime)? toLocal,
+}) {
   if (rows.isEmpty) return const [];
   final header = [for (final h in rows.first) h.trim().toLowerCase()];
   int col(bool Function(String h) test) => header.indexWhere(test);
@@ -144,7 +150,7 @@ List<Lead> parseFormResponses(List<List<String>> rows) {
       Lead(
         id: '$submitted|$n',
         submitted: submitted,
-        submittedAt: parseFormTimestamp(submitted),
+        submittedAt: parseFormTimestamp(submitted, toLocal),
         name: n,
         phone: at(row, phone),
         email: at(row, email),
@@ -163,12 +169,14 @@ List<Lead> parseFormResponses(List<List<String>> rows) {
   return leads;
 }
 
-/// Google Forms' timestamp, e.g. "11/17/2026 14:03:22" (US sheets).
-DateTime? parseFormTimestamp(String s) {
+/// Google Forms' timestamp, e.g. "11/17/2026 14:03:22" (US sheets), in
+/// the spreadsheet's time zone; [toLocal] moves it to this device's.
+DateTime? parseFormTimestamp(String s, [DateTime Function(DateTime)? toLocal]) {
   final m = RegExp(
     r'^(\d{1,2})/(\d{1,2})/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?',
   ).firstMatch(s.trim());
   if (m == null) return DateTime.tryParse(s.trim());
   int g(int i) => int.tryParse(m.group(i) ?? '') ?? 0;
-  return DateTime(g(3), g(1), g(2), g(4), g(5), g(6));
+  final there = DateTime(g(3), g(1), g(2), g(4), g(5), g(6));
+  return toLocal == null ? there : toLocal(there);
 }

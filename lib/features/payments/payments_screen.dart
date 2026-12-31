@@ -286,6 +286,16 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
                         ),
                       ),
                     )
+                  : e.id.startsWith('venmofees:')
+                  ? ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Venmo\'s fees for the month, added up from the '
+                          'payments recorded as Venmo. Change a fee on its '
+                          'payment.',
+                        ),
+                      ),
+                    )
                   : showDialog<void>(
                       context: context,
                       builder: (_) => _ExpenseDialog(existing: e),
@@ -419,6 +429,7 @@ class _PaymentDialogState extends ConsumerState<_PaymentDialog> {
     method: widget.existing?.method,
     date: widget.existing?.date ?? _today(ref),
     amount: widget.existing?.amount,
+    fee: widget.existing?.fee,
   );
 
   @override
@@ -442,6 +453,7 @@ class _PaymentDialogState extends ConsumerState<_PaymentDialog> {
             description: _for.text.trim(),
             method: _paid.method,
             notes: _notes.text.trim(),
+            fee: feeToRecord(_paid, ref.read(settingsProvider).business),
           ),
         );
     if (mounted) Navigator.of(context).pop();
@@ -484,6 +496,7 @@ class _PaymentDialogState extends ConsumerState<_PaymentDialog> {
               const SizedBox(height: 16),
               PaymentFields(
                 initial: _paid,
+                venmoFee: ref.read(settingsProvider).business.venmoFeeOn,
                 onChanged: (p) => setState(() => _paid = p),
               ),
               const SizedBox(height: 8),

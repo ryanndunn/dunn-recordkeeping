@@ -70,9 +70,9 @@ class SessionTables extends StatelessWidget {
     ].join(' · ');
   }
 
-  /// How the session's payer likes to pay, if set.
+  /// How the session is to be paid, if known.
   static String _payBy(SessionRow r) =>
-      payerOf(r.client, r.session).payment?.label ?? 'No preference';
+      payMethodOf(r.client, r.session)?.label ?? 'No preference';
 
   /// "Alex & Sam", or blank with no team picked (or for extra work).
   String _team(SessionRow r) {

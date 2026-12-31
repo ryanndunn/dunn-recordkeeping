@@ -44,11 +44,16 @@ class ManualPayment {
     this.description = '',
     this.method,
     this.notes = '',
+    this.fee,
   });
 
   final String id;
   final DateTime date;
   final double amount;
+
+  /// Venmo's fee on it, paid by the business (null: worked out from the
+  /// Venmo rate).
+  final double? fee;
 
   /// Who paid.
   final String from;
@@ -65,6 +70,7 @@ class ManualPayment {
     if (description.isNotEmpty) 'description': description,
     if (method != null) 'method': method!.name,
     if (notes.isNotEmpty) 'notes': notes,
+    if (fee != null) 'fee': fee,
   };
 
   factory ManualPayment.fromJson(String id, Map<String, dynamic> json) =>
@@ -78,6 +84,7 @@ class ManualPayment {
             .where((m) => m.name == json['method'])
             .firstOrNull,
         notes: json['notes'] as String? ?? '',
+        fee: (json['fee'] as num?)?.toDouble(),
       );
 }
 
@@ -201,12 +208,16 @@ class ClubDecision {
     this.paidOn,
     this.amount,
     this.linkSentAt,
+    this.fee,
   });
 
   final ClubStatus status;
   final PaymentMethod? method;
   final DateTime? paidOn;
   final double? amount;
+
+  /// Venmo's fee on it (null: worked out from the Venmo rate).
+  final double? fee;
 
   /// When the join link was emailed to them.
   final DateTime? linkSentAt;
@@ -219,6 +230,7 @@ class ClubDecision {
     paidOn: paidOn,
     amount: amount,
     linkSentAt: at,
+    fee: fee,
   );
 
   Map<String, dynamic> toJson() => {
@@ -227,6 +239,7 @@ class ClubDecision {
       if (method != null) 'method': method!.name,
       if (paidOn != null) 'paidOn': dateOnly(paidOn!),
       if (amount != null) 'amount': amount,
+      if (fee != null) 'fee': fee,
     },
     if (linkSentAt != null) 'linkSentAt': linkSentAt!.toIso8601String(),
   };
@@ -239,6 +252,7 @@ class ClubDecision {
         .firstOrNull,
     paidOn: json['paidOn'] == null ? null : _parseDay(json['paidOn'] as String),
     amount: (json['amount'] as num?)?.toDouble(),
+    fee: (json['fee'] as num?)?.toDouble(),
     linkSentAt: json['linkSentAt'] == null
         ? null
         : DateTime.parse(json['linkSentAt'] as String),
@@ -261,6 +275,7 @@ class LedgerPayment {
     this.method,
     this.notes = '',
     this.clientId,
+    this.fee = 0,
   });
 
   /// Stable: `session:<client>:<key>`, `club:<webinar>|<member>`,
@@ -277,4 +292,8 @@ class LedgerPayment {
 
   /// The client, for session payments (and Stripe payments from one).
   final String? clientId;
+
+  /// Venmo's fee on it, paid by the business (Stripe's fees are counted
+  /// from Stripe). 0 for none.
+  final double fee;
 }

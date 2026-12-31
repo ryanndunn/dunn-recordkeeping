@@ -310,6 +310,8 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                                           rows: upcoming,
                                           now: now,
                                           clientsHeading: clients.isNotEmpty,
+                                          onOpenClient: (c) =>
+                                              _openClient(context, c),
                                         );
                                       }
                                       final i = at - lead;
@@ -406,15 +408,27 @@ List<SessionRow> upcomingSessions(
           a.session.scheduled!.start.compareTo(b.session.scheduled!.start),
     );
 
-/// The upcoming sessions at the top of All clients: when, who, where and
-/// whether it's billed; tap one for its details. The first few show, the
-/// rest on asking.
+/// [rows] grouped by client, in order of each client's soonest session
+/// (each client's sessions soonest first, as [rows] are).
+List<List<SessionRow>> upcomingByClient(List<SessionRow> rows) {
+  final groups = <String, List<SessionRow>>{};
+  for (final r in rows) {
+    (groups[r.client.id] ??= []).add(r);
+  }
+  return groups.values.toList();
+}
+
+/// The upcoming sessions at the top of All clients, grouped by client:
+/// the client's name (tap to open them), then each session's when, where
+/// and whether it's billed (tap for its details). The first few clients
+/// show, the rest on asking.
 class UpcomingSessionsList extends StatefulWidget {
   const UpcomingSessionsList({
     super.key,
     required this.rows,
     required this.now,
     this.clientsHeading = true,
+    this.onOpenClient,
   });
 
   final List<SessionRow> rows;
@@ -423,7 +437,10 @@ class UpcomingSessionsList extends StatefulWidget {
   /// Puts a "Clients" heading under it, for the list that follows.
   final bool clientsHeading;
 
-  /// How many show before "Show all".
+  /// Opens a client, from their name over their sessions.
+  final void Function(SavedAddress client)? onOpenClient;
+
+  /// How many clients show before "Show all".
   static const few = 5;
 
   @override
@@ -437,7 +454,11 @@ class _UpcomingSessionsListState extends State<UpcomingSessionsList> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final rows = widget.rows;
-    final shown = _all ? rows : rows.take(UpcomingSessionsList.few).toList();
+    final groups = upcomingByClient(rows);
+    final shown = _all
+        ? groups
+        : groups.take(UpcomingSessionsList.few).toList();
+    var stripe = 0;
     Widget heading(String text) => Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: Text(
@@ -452,21 +473,78 @@ class _UpcomingSessionsListState extends State<UpcomingSessionsList> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         heading('Upcoming sessions (${rows.length})'),
-        for (final (i, r) in shown.indexed)
-          striped(context, i, _UpcomingTile(row: r, now: widget.now)),
-        if (rows.length > UpcomingSessionsList.few)
+        for (final group in shown) ...[
+          _UpcomingClient(
+            client: group.first.client,
+            count: group.length,
+            onTap: widget.onOpenClient == null
+                ? null
+                : () => widget.onOpenClient!(group.first.client),
+          ),
+          for (final r in group)
+            striped(context, stripe++, _UpcomingTile(row: r, now: widget.now)),
+        ],
+        if (groups.length > UpcomingSessionsList.few)
           Align(
             alignment: Alignment.centerLeft,
             child: Padding(
               padding: const EdgeInsets.only(left: 8),
               child: TextButton(
                 onPressed: () => setState(() => _all = !_all),
-                child: Text(_all ? 'Show fewer' : 'Show all ${rows.length}'),
+                child: Text(
+                  _all ? 'Show fewer' : 'Show all ${groups.length} clients',
+                ),
               ),
             ),
           ),
         if (widget.clientsHeading) heading('Clients'),
       ],
+    );
+  }
+}
+
+/// A client's name over their upcoming sessions, with how many.
+class _UpcomingClient extends StatelessWidget {
+  const _UpcomingClient({
+    required this.client,
+    required this.count,
+    this.onTap,
+  });
+
+  final SavedAddress client;
+  final int count;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListTile(
+      key: Key('upcomingClient:${client.id}'),
+      dense: true,
+      contentPadding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+      leading: CircleAvatar(
+        radius: 14,
+        backgroundColor: theme.colorScheme.primaryContainer,
+        child: Text(
+          clientInitials(client.name),
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onPrimaryContainer,
+          ),
+        ),
+      ),
+      title: Text(
+        client.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.titleSmall,
+      ),
+      trailing: Text(
+        count == 1 ? '1 session' : '$count sessions',
+        style: theme.textTheme.labelMedium?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+      onTap: onTap,
     );
   }
 }
@@ -512,11 +590,10 @@ class _UpcomingTile extends StatelessWidget {
       key: Key('upcoming:${b.id}'),
       leading: Icon(on ? Icons.play_circle_outline : Icons.event),
       title: Text(when, maxLines: 2, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        [row.client.name, if (where.isNotEmpty) where].join(' · '),
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
+      // The client's name is in the heading over it.
+      subtitle: where.isEmpty
+          ? null
+          : Text(where, maxLines: 2, overflow: TextOverflow.ellipsis),
       trailing: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         decoration: BoxDecoration(

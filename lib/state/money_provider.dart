@@ -217,6 +217,7 @@ final ledgerProvider = Provider<List<LedgerPayment>>(
     club: ref.watch(clubPaymentsProvider),
     stripe: ref.watch(stripeProvider).payments,
     stripeDecisions: ref.watch(stripeDecisionsProvider),
+    venmoFee: ref.watch(settingsProvider.select((s) => s.business)).venmoFeeOn,
   ),
 );
 
@@ -266,11 +267,13 @@ final toBillProvider = Provider<BillTotals>(
   ),
 );
 
-/// Every business expense: entered by hand, plus Stripe's fees by month.
+/// Every business expense: entered by hand, plus Stripe's and Venmo's
+/// fees by month.
 final allExpensesProvider = Provider<List<Expense>>(
   (ref) => [
     ...ref.watch(expensesProvider),
     ...stripeFeeExpenses(ref.watch(stripeProvider).payments),
+    ...venmoFeeExpenses(ref.watch(ledgerProvider)),
   ],
 );
 

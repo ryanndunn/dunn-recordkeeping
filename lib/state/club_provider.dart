@@ -95,5 +95,6 @@ final clubPaymentsProvider = Provider<List<LedgerPayment>>(
     webinars: ref.watch(webinarsProvider),
     members: ref.watch(clubMembersProvider),
     seats: ref.watch(clubSeatsProvider),
+    venmoFee: ref.watch(settingsProvider.select((s) => s.business)).venmoFeeOn,
   ),
 );

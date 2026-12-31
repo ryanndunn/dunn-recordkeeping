@@ -16,6 +16,7 @@ import '../services/ledger.dart';
 import '../services/local_store.dart';
 import '../services/policy_forms.dart';
 import '../services/settings_sync.dart';
+import '../services/sheet_time.dart';
 import 'calendar_provider.dart';
 import 'leads_provider.dart';
 import 'money_provider.dart';
@@ -478,6 +479,10 @@ class SyncNotifier extends Notifier<SyncState> {
     if (session == null || id == null) return;
     final sheet = ref.read(mileageSheetFactoryProvider)(session);
     final tabs = await sheet.readFormTabs(id);
+    // Response times are in the spreadsheet's time zone.
+    final toLocal = tabs.isEmpty
+        ? null
+        : sheetClock(await sheet.readTimeZone(id));
     // Policies forms ask for a typed signature; the website contact form
     // asks for a phone number; any other linked form is the Dunn Club
     // sign-up.
@@ -496,15 +501,18 @@ class SyncNotifier extends Notifier<SyncState> {
         .replace(
           tabs.isEmpty
               ? null
-              : [for (final rows in contact) ...parseFormResponses(rows)],
+              : [
+                  for (final rows in contact)
+                    ...parseFormResponses(rows, toLocal: toLocal),
+                ],
         );
     await ref.read(clubRegistrationsProvider.notifier).replace([
-      for (final rows in club) ...parseClubResponses(rows),
+      for (final rows in club) ...parseClubResponses(rows, toLocal: toLocal),
     ]);
     await ref.read(policySignaturesProvider.notifier).replace([
       for (final e in kinds.entries)
         if (e.value == FormKind.policy)
-          ...parsePolicyResponses(e.key, tabs[e.key]!),
+          ...parsePolicyResponses(e.key, tabs[e.key]!, toLocal: toLocal),
     ]);
   }
 

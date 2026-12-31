@@ -37,6 +37,10 @@ class BusinessSettings {
     this.wrapUpMinutes = 15,
     this.stripeFrom,
     this.team = const [],
+    this.venmo = '',
+    this.zelle = '',
+    this.venmoFeePercent = 1.9,
+    this.venmoFeeFixed = 0.10,
   });
 
   /// Monday to Friday, 9 to 5 (weekday numbers as in [DateTime.weekday]).
@@ -89,6 +93,37 @@ class BusinessSettings {
   /// Who goes to sessions, in order: the first of a session's team drives.
   final List<TeamMember> team;
 
+  /// Where clients send Venmo payments (a handle, like @Dunn-Organizing),
+  /// and Zelle payments (an email or phone), for bills. Empty: not set.
+  final String venmo;
+  final String zelle;
+
+  /// What Venmo keeps of each payment to the business: a percent plus a
+  /// fixed amount (Venmo's business profile rate is 1.9% + $0.10). The
+  /// business pays it, not the client.
+  final double venmoFeePercent;
+  final double venmoFeeFixed;
+
+  /// Venmo's fee on a payment of [amount], to the cent. None under $1.
+  double venmoFeeOn(double amount) => amount < 1
+      ? 0
+      : ((amount * venmoFeePercent / 100 + venmoFeeFixed) * 100).round() / 100;
+
+  /// "1.9% + $0.10".
+  String get venmoFeeText {
+    String n(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : '$v';
+    final pct = '${n(venmoFeePercent)}%';
+    return venmoFeeFixed == 0
+        ? pct
+        : '$pct + \$${venmoFeeFixed.toStringAsFixed(2)}';
+  }
+
+  /// "@handle" for [venmo], with the @ added if it was left off.
+  String get venmoHandle {
+    final v = venmo.trim();
+    return v.isEmpty || v.startsWith('@') ? v : '@$v';
+  }
+
   BusinessSettings copyWith({
     bool? surchargeOn,
     double? surchargePerHour,
@@ -105,6 +140,10 @@ class BusinessSettings {
     DateTime? stripeFrom,
     bool clearStripeFrom = false,
     List<TeamMember>? team,
+    String? venmo,
+    String? zelle,
+    double? venmoFeePercent,
+    double? venmoFeeFixed,
   }) => BusinessSettings(
     surchargeOn: surchargeOn ?? this.surchargeOn,
     surchargePerHour: surchargePerHour ?? this.surchargePerHour,
@@ -120,6 +159,10 @@ class BusinessSettings {
     wrapUpMinutes: wrapUpMinutes ?? this.wrapUpMinutes,
     stripeFrom: clearStripeFrom ? null : (stripeFrom ?? this.stripeFrom),
     team: team ?? this.team,
+    venmo: venmo ?? this.venmo,
+    zelle: zelle ?? this.zelle,
+    venmoFeePercent: venmoFeePercent ?? this.venmoFeePercent,
+    venmoFeeFixed: venmoFeeFixed ?? this.venmoFeeFixed,
   );
 
   Map<String, dynamic> toJson() => {
@@ -141,6 +184,10 @@ class BusinessSettings {
           '${d.month.toString().padLeft(2, '0')}-'
           '${d.day.toString().padLeft(2, '0')}',
     if (team.isNotEmpty) 'team': [for (final m in team) m.toJson()],
+    if (venmo.isNotEmpty) 'venmo': venmo,
+    if (zelle.isNotEmpty) 'zelle': zelle,
+    'venmoFeePercent': venmoFeePercent,
+    'venmoFeeFixed': venmoFeeFixed,
   };
 
   factory BusinessSettings.fromJson(Map<String, dynamic> json) {
@@ -174,6 +221,12 @@ class BusinessSettings {
         for (final m in json['team'] as List? ?? const [])
           TeamMember.fromJson(m as Map<String, dynamic>),
       ],
+      venmo: json['venmo'] as String? ?? '',
+      zelle: json['zelle'] as String? ?? '',
+      venmoFeePercent:
+          (json['venmoFeePercent'] as num?)?.toDouble() ?? d.venmoFeePercent,
+      venmoFeeFixed:
+          (json['venmoFeeFixed'] as num?)?.toDouble() ?? d.venmoFeeFixed,
     );
   }
 }

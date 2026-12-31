@@ -59,6 +59,22 @@ SessionEvent sessionEventFor(
   );
 }
 
+/// Time pencilled in for [client] as it goes on the calendar: their name,
+/// marked not confirmed. Making it a session updates the same event.
+SessionEvent holdEventFor(SavedAddress client, ScheduledJob h) => SessionEvent(
+  bookingId: h.id,
+  title: '${client.name} - Pencilled in',
+  start: h.start,
+  end: h.end ?? h.start.add(const Duration(hours: 3)),
+  location: client.address,
+  description: [
+    'Not confirmed yet: pencilled in, not a session.',
+    if (client.phone.isNotEmpty) 'Phone: ${client.phone}',
+    if (h.notes.isNotEmpty) h.notes,
+    'Added by Dunn Record Keeping',
+  ].join('\n'),
+);
+
 class SessionCalendarState {
   const SessionCalendarState({this.waiting = 0, this.readOnly = false});
 
@@ -130,9 +146,12 @@ class SessionCalendar extends Notifier<SessionCalendarState> {
     final now = ref.read(clockProvider)();
     await _setPending({
       ..._pending(),
-      for (final c in ref.read(addressesProvider))
+      for (final c in ref.read(addressesProvider)) ...[
         for (final b in c.scheduled)
           if (!b.undated && b.start.isAfter(now)) b.id,
+        for (final h in c.holds)
+          if (h.start.isAfter(now)) h.id,
+      ],
     });
     await flush();
   }
@@ -169,15 +188,13 @@ class SessionCalendar extends Notifier<SessionCalendarState> {
         final done = <String>{};
         try {
           for (final id in pending) {
-            final found = _booking(id);
-            // Cancelled, or postponed with no date yet: off the calendar.
-            if (found == null || found.$2.undated) {
+            final event = _eventFor(id);
+            // Cancelled, postponed with no date yet, or no longer
+            // pencilled in: off the calendar.
+            if (event == null) {
               await writer.remove(calendarId, id);
             } else {
-              await writer.put(
-                calendarId,
-                sessionEventFor(found.$1, found.$2, team: _team),
-              );
+              await writer.put(calendarId, event);
             }
             done.add(id);
           }
@@ -212,24 +229,28 @@ class SessionCalendar extends Notifier<SessionCalendarState> {
         if (e.calendarId == calendarId) e.id,
     };
     final now = ref.read(clockProvider)();
+    bool wanted(ScheduledJob b) =>
+        !b.undated &&
+        b.start.isAfter(now) &&
+        !b.start.isBefore(from) &&
+        b.start.isBefore(to) &&
+        !there.contains(sessionEventId(b.id)) &&
+        !_pending().contains(b.id);
     final missing = [
       for (final c in ref.read(addressesProvider))
-        if (c.status != ClientStatus.archived)
+        if (c.status != ClientStatus.archived) ...[
           for (final b in c.scheduled)
-            if (!b.undated &&
-                b.start.isAfter(now) &&
-                !b.start.isBefore(from) &&
-                b.start.isBefore(to) &&
-                !there.contains(sessionEventId(b.id)) &&
-                !_pending().contains(b.id))
-              (c, b),
+            if (wanted(b)) sessionEventFor(c, b, team: _team),
+          for (final h in c.holds)
+            if (wanted(h)) holdEventFor(c, h),
+        ],
     ];
     if (missing.isEmpty) return;
     final writer = await _writer();
     if (writer == null) return;
     try {
-      for (final (c, b) in missing) {
-        await writer.addIfNew(calendarId, sessionEventFor(c, b, team: _team));
+      for (final e in missing) {
+        await writer.addIfNew(calendarId, e);
       }
     } on CalendarReadOnlyException {
       state = SessionCalendarState(waiting: state.waiting, readOnly: true);
@@ -238,10 +259,17 @@ class SessionCalendar extends Notifier<SessionCalendarState> {
     }
   }
 
-  (SavedAddress, ScheduledJob)? _booking(String id) {
+  /// What booking or pencilled-in time [id] puts on the calendar now
+  /// (null: nothing).
+  SessionEvent? _eventFor(String id) {
     for (final c in ref.read(addressesProvider)) {
       for (final b in c.scheduled) {
-        if (b.id == id) return (c, b);
+        if (b.id == id) {
+          return b.undated ? null : sessionEventFor(c, b, team: _team);
+        }
+      }
+      for (final h in c.holds) {
+        if (h.id == id) return holdEventFor(c, h);
       }
     }
     return null;

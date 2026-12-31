@@ -407,6 +407,7 @@ class _SeatDialogState extends ConsumerState<_SeatDialog> {
     method: _existing?.method,
     date: _existing?.paidOn ?? _today(),
     amount: _existing?.amount ?? clubPrice,
+    fee: _existing?.fee,
   );
 
   DateTime _today() {
@@ -432,6 +433,7 @@ class _SeatDialogState extends ConsumerState<_SeatDialog> {
                   method: _paid.method,
                   paidOn: DateTime(d.year, d.month, d.day),
                   amount: _paid.amount,
+                  fee: feeToRecord(_paid, ref.read(settingsProvider).business),
                   linkSentAt: sent,
                 )
               : ClubDecision(_status, linkSentAt: sent),
@@ -482,6 +484,7 @@ class _SeatDialogState extends ConsumerState<_SeatDialog> {
                 const SizedBox(height: 16),
                 PaymentFields(
                   initial: _paid,
+                  venmoFee: ref.read(settingsProvider).business.venmoFeeOn,
                   onChanged: (p) => setState(() => _paid = p),
                 ),
               ],

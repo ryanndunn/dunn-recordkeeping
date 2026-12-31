@@ -147,6 +147,10 @@ abstract class MileageSheet {
   /// 2", …), by tab name. Empty if no form is linked.
   Future<Map<String, List<List<String>>>> readFormTabs(String spreadsheetId);
 
+  /// The spreadsheet's time zone (File › Settings), like
+  /// "America/New_York": the zone Google Forms writes response times in.
+  Future<String?> readTimeZone(String spreadsheetId);
+
   /// Makes the spreadsheet a business record: adds the Payments and
   /// Expenses tabs if missing, rewrites the Summary as a tax summary, and
   /// renames the file.
@@ -388,6 +392,15 @@ class GoogleMileageSheet implements MileageSheet {
         }
         return out;
       });
+
+  @override
+  Future<String?> readTimeZone(String spreadsheetId) => _guard(() async {
+    final s = await _api.spreadsheets.get(
+      spreadsheetId,
+      $fields: 'properties.timeZone',
+    );
+    return s.properties?.timeZone;
+  });
 
   @override
   Future<void> upgradeToRecords(String spreadsheetId) => _guard(() async {

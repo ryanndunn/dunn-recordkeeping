@@ -1329,7 +1329,7 @@ void main() {
     // Sunday: the weekend surcharge, on unless taken off.
     expect(find.text('Night & weekend surcharge: \$30.00'), findsOneWidget);
     expect(find.text('Total \$255.00'), findsOneWidget);
-    await tester.tap(find.byType(Switch).first);
+    await tester.tap(find.text('Night & weekend surcharge: \$30.00'));
     await tester.pumpAndSettle();
     expect(find.text('Total \$225.00'), findsOneWidget);
     await tester.enterText(
@@ -1362,10 +1362,14 @@ void main() {
     expect(find.text('Pick how it was paid.'), findsOneWidget);
     await tester.tap(find.text('Venmo'));
     await tester.pumpAndSettle();
+    // Venmo's fee, paid by the business, filled in from the rate.
+    expect(find.byKey(const Key('venmoFee')), findsOneWidget);
+    expect(find.textContaining('You keep'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
     await tester.pumpAndSettle();
     // Still upcoming, now paid.
     expect(find.text('Needs policy doc'), findsOneWidget);
+    expect(find.text('Venmo fee'), findsOneWidget);
     expect(find.text('Send pre-pay link'), findsNothing);
 
     // Cancel it.
@@ -1406,6 +1410,45 @@ void main() {
     await tapCentered(tester, find.byTooltip('Close Address'));
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.expand_less), findsNothing);
+  });
+
+  testWidgets('a booked consultation shows its day and time on the client', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // The test clock is Sat Nov 14 2026: booked for Monday at 10:30.
+    final prefs = {
+      ..._savedPrefs,
+      'addresses_v1': jsonEncode([
+        for (final c
+            in jsonDecode(_savedPrefs['addresses_v1']! as String) as List)
+          if ((c as Map<String, dynamic>)['id'] == 'c')
+            {
+              ...c,
+              'status': 'consultationScheduled',
+              'consultationAt': '2026-11-16T10:30:00.000',
+            }
+          else
+            c,
+      ]),
+    };
+    await pumpApp(tester, prefs, openLogTrip: false);
+    await tester.tap(find.text('Clinic'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('consultationCard')), findsOneWidget);
+    expect(
+      find.text('Consultation Monday, November 16, 2026 · 10:30 AM'),
+      findsOneWidget,
+    );
+
+    // Once it's done and the status moves on, it goes away.
+    await tester.tap(find.byTooltip('Change status'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pending policy doc').last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('consultationCard')), findsNothing);
   });
 
   testWidgets('a client can have more contacts, found by search', (
@@ -1516,6 +1559,57 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Session details'), findsOneWidget);
     expect(find.byType(NavigationBar), findsOneWidget);
+  });
+
+  testWidgets('Calendar pencils a client in, then makes it a session', (
+    tester,
+  ) async {
+    await pumpApp(
+      tester,
+      _savedPrefs,
+      openLogTrip: false,
+      overrides: [
+        googleAccountServiceProvider.overrideWithValue(_CalendarAccount()),
+        calendarSourceFactoryProvider.overrideWithValue((_) => _FakeCalendar()),
+      ],
+    );
+    await tester.tap(find.text('Calendar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pencilled in'), findsOneWidget, reason: 'the legend');
+
+    // Just a client and a time: none of a session's details.
+    await tester.tap(find.byKey(const Key('pencilIn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Pencil in'), findsWidgets);
+    expect(find.byKey(const Key('addSessionPayer')), findsNothing);
+    expect(find.byKey(const Key('addSessionUndated')), findsNothing);
+    await tester.tap(find.byKey(const Key('addSessionClient')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dentist').last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('addSessionPayer')), findsNothing);
+    // Tomorrow, Sunday 11/15, 9 to noon, to start: next week.
+    expect(find.text('Sun 11/15/26'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Pencil in'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Later'));
+    await tester.pumpAndSettle();
+    final pencilled = find.text('Dentist (pencilled in)\n9:00 AM – 12:00 PM');
+    expect(pencilled, findsOneWidget);
+
+    // Tapped: make it a session, with the day and times filled in.
+    await tester.tap(pencilled);
+    await tester.pumpAndSettle();
+    expect(find.text('Dentist · pencilled in'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('holdToSession')));
+    await tester.pumpAndSettle();
+    expect(find.text('Make it a session · Dentist'), findsOneWidget);
+    expect(find.text('9:00 AM'), findsOneWidget);
+    expect(find.byKey(const Key('addSessionPayer')), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Make it a session'));
+    await tester.pumpAndSettle();
+    expect(pencilled, findsNothing);
+    expect(find.text('Dentist\n9:00 AM – 12:00 PM'), findsOneWidget);
   });
 
   testWidgets('Club lists members, marks clients, and shows who paid for '
@@ -1756,6 +1850,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Paid').last);
     await tester.pumpAndSettle();
+    // Asked in a box in front of the page, not further down it.
+    expect(find.byKey(const Key('markPaidDialog')), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Save'));
     await tester.pumpAndSettle();
     expect(find.text('Pick how it was paid.'), findsOneWidget);

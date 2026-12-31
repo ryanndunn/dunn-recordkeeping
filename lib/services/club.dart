@@ -3,6 +3,7 @@ import '../models/money.dart';
 import '../models/saved_address.dart';
 import '../models/webinar.dart';
 import 'people_match.dart';
+import 'ledger.dart' show paymentFee;
 
 /// The ID of the member made from someone's form responses.
 String formMemberId(String email) => 'form:${email.trim().toLowerCase()}';
@@ -182,6 +183,7 @@ List<LedgerPayment> clubPayments({
   required List<Webinar> webinars,
   required List<ClubMember> members,
   required Map<String, ClubDecision> seats,
+  double Function(double amount)? venmoFee,
 }) {
   final byWebinar = {for (final w in webinars) w.id: w};
   final byMember = {for (final m in members) m.id: m};
@@ -193,6 +195,7 @@ List<LedgerPayment> clubPayments({
           final w = byWebinar[k.webinarId];
           final m = byMember[k.memberId];
           final day = w?.start;
+          final amount = e.value.amount ?? clubPrice;
           return LedgerPayment(
             id: 'club:${e.key}',
             kind: PaymentKind.club,
@@ -201,7 +204,7 @@ List<LedgerPayment> clubPayments({
                 (day == null
                     ? DateTime(1970)
                     : DateTime(day.year, day.month, day.day)),
-            amount: e.value.amount ?? clubPrice,
+            amount: amount,
             source: IncomeSource.club,
             from: m == null
                 ? 'Removed member'
@@ -212,6 +215,7 @@ List<LedgerPayment> clubPayments({
                 ? 'Dunn Club webinar'
                 : 'Dunn Club webinar ${_short(day)}',
             method: e.value.method,
+            fee: paymentFee(e.value.method, e.value.fee, amount, venmoFee),
           );
         }(),
   ];

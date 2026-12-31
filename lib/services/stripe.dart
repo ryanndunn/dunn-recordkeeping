@@ -434,8 +434,8 @@ bool _sameMoney(double? a, double b) => a != null && (a - b).abs() < 0.005;
 
 /// Payment links made in the dashboard that clearly bill one session:
 /// not on any session yet, for a set amount that exactly one session
-/// waiting to be billed (with no link of its own) comes to. A session two
-/// links would fit gets neither.
+/// waiting to be billed (with no link of its own, paid by card or not
+/// known how) comes to. A session two links would fit gets neither.
 List<({StripeLink link, SavedAddress client, ClientJobEntry session})>
 matchOpenLinks(
   List<StripeLink> links,
@@ -453,7 +453,9 @@ matchOpenLinks(
       if (c.status != ClientStatus.archived)
         for (final s in sessionsOf(c))
           if (billingFor(c, s) case final b
-              when b.status == BillingStatus.needToBill && b.link == null)
+              when b.status == BillingStatus.needToBill &&
+                  b.link == null &&
+                  paysByStripe(c, s))
             (client: c, session: s, amount: sessionAmount(c, s, biz)),
   ];
   final found =
@@ -522,7 +524,8 @@ String withPrefilledEmail(String url, String email) {
 /// Stripe payment are skipped. A session already marked paid by Stripe
 /// for the same amount (by hand, before Stripe was connected) is picked
 /// first; otherwise the one unpaid session billing that amount, if
-/// exactly one does.
+/// exactly one does (among those paid by card, or not known how: one to
+/// be paid by Venmo, Zelle, cash or check isn't looked for in Stripe).
 ClientJobEntry? pickSession(
   StripePayment payment,
   SavedAddress client,
@@ -546,6 +549,7 @@ ClientJobEntry? pickSession(
   final sameAmount = [
     for (final e in open)
       if (billingFor(client, e).status != BillingStatus.paid &&
+          paysByStripe(client, e) &&
           _sameMoney(sessionAmount(client, e, biz), payment.net))
         e,
   ];

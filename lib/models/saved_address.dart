@@ -187,6 +187,7 @@ class SessionEdit {
     this.miles,
     this.notes = '',
     this.payerId,
+    this.payWith,
     this.surcharge,
     this.travelFee,
     this.travelAmount,
@@ -208,6 +209,9 @@ class SessionEdit {
   /// Who pays for it (a contact ID, [SavedAddress.primaryContactId] for
   /// the client), if not the client's default payer.
   final String? payerId;
+
+  /// How it's to be paid, if not the way the payer likes to pay.
+  final PreferredPayment? payWith;
 
   /// False: no night and weekend surcharge, though it's at those times.
   final bool? surcharge;
@@ -235,6 +239,7 @@ class SessionEdit {
       miles == null &&
       notes.isEmpty &&
       payerId == null &&
+      payWith == null &&
       surcharge == null &&
       travelFee == null &&
       travelAmount == null &&
@@ -249,6 +254,7 @@ class SessionEdit {
     double? Function()? travelAmount,
     bool? overtimeGiven,
     List<SessionExtra>? extras,
+    PreferredPayment? Function()? payWith,
   }) => SessionEdit(
     start: start,
     end: end,
@@ -256,6 +262,7 @@ class SessionEdit {
     miles: miles,
     notes: notes,
     payerId: payerId,
+    payWith: payWith == null ? this.payWith : payWith(),
     surcharge: surcharge,
     travelFee: travelFee,
     travelAmount: travelAmount == null ? this.travelAmount : travelAmount(),
@@ -278,6 +285,7 @@ class SessionEdit {
     if (miles != null) 'miles': miles,
     if (notes.isNotEmpty) 'notes': notes,
     if (payerId != null) 'payer': payerId,
+    if (payWith != null) 'payWith': payWith!.name,
     if (surcharge != null) 'surcharge': surcharge,
     if (travelFee != null) 'travelFee': travelFee,
     if (travelAmount != null) 'travelAmount': travelAmount,
@@ -296,6 +304,7 @@ class SessionEdit {
     miles: (json['miles'] as num?)?.toDouble(),
     notes: json['notes'] as String? ?? '',
     payerId: json['payer'] as String?,
+    payWith: PreferredPayment.byName(json['payWith']),
     surcharge: json['surcharge'] as bool?,
     travelFee: json['travelFee'] as bool?,
     travelAmount: (json['travelAmount'] as num?)?.toDouble(),
@@ -315,6 +324,7 @@ class SessionEdit {
       other.miles == miles &&
       other.notes == notes &&
       other.payerId == payerId &&
+      other.payWith == payWith &&
       other.surcharge == surcharge &&
       other.travelFee == travelFee &&
       other.travelAmount == travelAmount &&
@@ -329,6 +339,7 @@ class SessionEdit {
     miles,
     notes,
     payerId,
+    payWith,
     surcharge,
     travelFee,
     travelAmount,
@@ -674,6 +685,7 @@ class SavedAddress {
     this.consultationAt,
     this.storedStatus,
     this.scheduled = const [],
+    this.holds = const [],
     this.notes = '',
     this.updatedAt,
   });
@@ -840,6 +852,11 @@ class SavedAddress {
   /// Jobs booked with this client, soonest first.
   final List<ScheduledJob> scheduled;
 
+  /// Times pencilled in for them on the calendar, not confirmed yet (just
+  /// a day, times and notes), soonest first. Not sessions: nothing is
+  /// billed or reminded for them until one is made a session.
+  final List<ScheduledJob> holds;
+
   /// Free-form notes about the client.
   final String notes;
 
@@ -996,6 +1013,7 @@ class SavedAddress {
       consultationAt: consultationAt,
       storedStatus: storedStatus,
       scheduled: scheduled,
+      holds: holds,
       notes: notes,
       updatedAt: updatedAt,
     );
@@ -1037,6 +1055,7 @@ class SavedAddress {
     bool clearConsultationAt = false,
     ClientStatus? status,
     List<ScheduledJob>? scheduled,
+    List<ScheduledJob>? holds,
     String? notes,
     DateTime? updatedAt,
   }) => SavedAddress(
@@ -1082,6 +1101,7 @@ class SavedAddress {
         : consultationAt ?? this.consultationAt,
     storedStatus: status ?? storedStatus,
     scheduled: scheduled ?? this.scheduled,
+    holds: holds ?? this.holds,
     notes: notes ?? this.notes,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -1129,6 +1149,7 @@ class SavedAddress {
     if (storedStatus != null) 'status': storedStatus!.name,
     if (scheduled.isNotEmpty)
       'scheduled': [for (final j in scheduled) j.toJson()],
+    if (holds.isNotEmpty) 'holds': [for (final j in holds) j.toJson()],
     if (notes.isNotEmpty) 'notes': notes,
     if (withTime && updatedAt != null)
       'updatedAt': updatedAt!.toUtc().toIso8601String(),
@@ -1194,6 +1215,10 @@ class SavedAddress {
         .firstOrNull,
     scheduled: [
       for (final j in (json['scheduled'] as List?) ?? const [])
+        ScheduledJob.fromJson(j as Map<String, dynamic>),
+    ]..sort((a, b) => a.start.compareTo(b.start)),
+    holds: [
+      for (final j in (json['holds'] as List?) ?? const [])
         ScheduledJob.fromJson(j as Map<String, dynamic>),
     ]..sort((a, b) => a.start.compareTo(b.start)),
     notes: json['notes'] as String? ?? '',

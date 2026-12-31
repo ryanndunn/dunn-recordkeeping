@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../models/business_settings.dart';
 import '../../models/place.dart';
 import '../../models/saved_address.dart';
 import '../../models/team.dart';
@@ -38,6 +39,7 @@ enum _Field {
   payment,
   booking,
   payer,
+  payWith,
   charge,
   travel,
 }
@@ -63,11 +65,16 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
   DateTime? _end;
   DateTime _day = DateTime.now();
   String? _payerId;
+  PreferredPayment? _payWith;
   final _text = TextEditingController();
   final _amount = TextEditingController();
-  PaymentDetails _paid = (method: null, date: DateTime.now(), amount: null);
+  PaymentDetails _paid = (
+    method: null,
+    date: DateTime.now(),
+    amount: null,
+    fee: null,
+  );
   String? _error;
-  final _paymentKey = GlobalKey();
 
   @override
   void dispose() {
@@ -124,6 +131,8 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
           _end = end;
         case _Field.payer:
           _payerId = payerOf(r.client, s).id;
+        case _Field.payWith:
+          _payWith = payMethodOf(r.client, s);
         case _Field.travel:
           _text.text = fix?.travelFee == false
               ? '0'
@@ -134,22 +143,24 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
           _amount.text = amountText(c.amount);
           _day = c.date;
         case _Field.payment:
-          final b = r.billing;
-          _paid = (
-            // Unless recorded already, how the payer likes to pay.
-            method: b.method ?? payerOf(r.client, s).payment?.method,
-            date: b.paidOn ?? DateTime.now(),
-            amount: b.amount ?? r.amount,
-          );
+          _paid = _paymentDefaults(r);
       }
     });
-    if (f == _Field.payment) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final c = _paymentKey.currentContext;
-        if (c != null && c.mounted) Scrollable.ensureVisible(c);
-      });
-    }
   }
+
+  /// What's recorded, or else how the payer likes to pay, today, and the
+  /// session's amount.
+  PaymentDetails _paymentDefaults(SessionRow r) {
+    final b = r.billing;
+    return (
+      method: b.method ?? payMethodOf(r.client, r.session)?.method,
+      date: b.paidOn ?? DateTime.now(),
+      amount: b.amount ?? r.amount,
+      fee: b.fee,
+    );
+  }
+
+  BusinessSettings get _biz => ref.read(settingsProvider).business;
 
   void _cancel() => setState(() {
     _editing = null;
@@ -208,6 +219,7 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
       miles: miles == null ? old.miles : miles(),
       notes: notes ?? old.notes,
       payerId: old.payerId,
+      payWith: old.payWith,
       surcharge: old.surcharge,
       travelFee: old.travelFee,
       travelAmount: old.travelAmount,
@@ -290,6 +302,18 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
             travelFee: old.travelFee,
           ),
         );
+      case _Field.payWith:
+        // The payer's own way is kept as "the usual", so it follows them.
+        final usual = payerOf(r.client, s).payment;
+        return _saveEdit(
+          s,
+          old.withChoices(
+            payerId: old.payerId,
+            surcharge: old.surcharge,
+            travelFee: old.travelFee,
+            payWith: () => _payWith == usual ? null : _payWith,
+          ),
+        );
       case _Field.travel:
         // Blank (or Use worked out): the fee worked out from the drive.
         final t = reset ? '' : _text.text.trim();
@@ -343,6 +367,7 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
             method: _paid.method,
             paidOn: DateTime(d.year, d.month, d.day),
             amount: _paid.amount,
+            fee: feeToRecord(_paid, _biz),
             // Still the Stripe payment it was matched to.
             stripeId: r.billing.stripeId,
           ),
@@ -350,11 +375,31 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
     }
   }
 
-  /// Need to bill and Billed save at once; Paid asks how and when.
-  void _pickStatus(SessionRow r, BillingStatus status) {
+  /// Need to bill and Billed save at once; Paid asks how and when, in a
+  /// box in front of the page so it's seen at any screen size.
+  Future<void> _pickStatus(SessionRow r, BillingStatus status) async {
     final b = r.billing;
     if (status == BillingStatus.paid) {
-      _begin(_Field.payment, r);
+      final paid = await showDialog<PaymentDetails>(
+        context: context,
+        builder: (_) => _MarkPaidDialog(
+          initial: _paymentDefaults(r),
+          venmoFee: _biz.venmoFeeOn,
+        ),
+      );
+      if (paid == null || !mounted) return;
+      final d = paid.date;
+      await _saveBilling(
+        r.session,
+        SessionBilling(
+          status: BillingStatus.paid,
+          method: paid.method,
+          paidOn: DateTime(d.year, d.month, d.day),
+          amount: paid.amount,
+          fee: feeToRecord(paid, _biz),
+          stripeId: b.stripeId,
+        ),
+      );
     } else if (status != b.status) {
       _saveBilling(r.session, SessionBilling(status: status, link: b.link));
     }
@@ -462,6 +507,20 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
     );
     if (picked == null) return;
     await stripe.attachLink(r.client.id, r.session, picked);
+  }
+
+  /// "Venmo · how Ann likes to pay", "Zelle" (picked for it), or not set.
+  static String _payMethodText(
+    SavedAddress client,
+    ClientJobEntry s,
+    ClientContact payer,
+  ) {
+    final m = payMethodOf(client, s);
+    if (m == null) return 'Not set (${payer.name} has no preference)';
+    return [
+      m.label,
+      if (s.edit?.payWith == null) 'how ${payer.name} likes to pay',
+    ].join(' · ');
   }
 
   /// The travel fee, and how it came about.
@@ -1375,9 +1434,47 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
               'Paying',
               [
                 payer.name,
-                if (payer.paysHow.isNotEmpty) payer.paysHow,
+                if (payer.taxReceipt == true) 'tax receipt',
               ].join(' · '),
               edit: _Field.payer,
+            ),
+          if (_editing == _Field.payWith)
+            editor('Payment method', [
+              DropdownButtonFormField<PreferredPayment>(
+                key: const Key('payWithPick'),
+                initialValue: _payWith,
+                isExpanded: true,
+                decoration: const InputDecoration(isDense: true),
+                hint: const Text('Pick how it\'s paid'),
+                items: [
+                  for (final m in PreferredPayment.values)
+                    DropdownMenuItem(
+                      value: m,
+                      child: Text(
+                        m == payer.payment
+                            ? '${m.label} (how ${payer.name} likes to pay)'
+                            : m.label,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (m) => setState(() => _payWith = m),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Credit card: the bill carries a Stripe link, and the '
+                'payment is found by itself. Venmo and Zelle: the bill says '
+                'where to send it (set in Settings). Venmo, Zelle, cash and '
+                'check payments are recorded by hand.',
+                style: small,
+              ),
+            ])
+          else
+            fact(
+              'Payment method',
+              _payMethodText(r.client, s, payer),
+              edited: s.edit?.payWith != null,
+              edit: _Field.payWith,
             ),
           if (charge == null && s.scheduled != null && team.isNotEmpty)
             fact(
@@ -1514,12 +1611,13 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
               PaymentFields(
                 initial: _paid,
                 lastDate: DateTime.now(),
+                venmoFee: _biz.venmoFeeOn,
                 onChanged: (p) => setState(() {
                   _paid = p;
                   _error = null;
                 }),
               ),
-            ], key: _paymentKey)
+            ])
           else if (b.status == BillingStatus.paid) ...[
             fact('Paid by', b.method?.label ?? 'Not set', edit: _Field.payment),
             fact(
@@ -1532,6 +1630,15 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
               b.amount == null ? 'Not set' : money(b.amount!),
               edit: _Field.payment,
             ),
+            if (b.method == PaymentMethod.venmo && b.amount != null)
+              () {
+                final fee = b.fee ?? _biz.venmoFeeOn(b.amount!);
+                return fact(
+                  'Venmo fee',
+                  '${money(fee)} · you keep ${money(b.amount! - fee)}',
+                  edit: _Field.payment,
+                );
+              }(),
           ],
           if (b.stripeId != null) fact('Stripe', 'Paid through Stripe'),
           if (link != null)
@@ -1573,7 +1680,8 @@ class _DetailsState extends ConsumerState<SessionDetailsPage> {
                   ),
                 ),
               if (b.status == BillingStatus.needToBill &&
-                  ref.watch(stripeKeyProvider) != null)
+                  ref.watch(stripeKeyProvider) != null &&
+                  paysByStripe(r.client, s))
                 OutlinedButton.icon(
                   onPressed: () => _useStripeLink(r),
                   icon: const Icon(Icons.link),
@@ -1747,6 +1855,74 @@ class _WhenCard extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// How, when and how much a session was paid, asked when it's marked
+/// Paid. Returns the details, or null if cancelled.
+class _MarkPaidDialog extends StatefulWidget {
+  const _MarkPaidDialog({required this.initial, required this.venmoFee});
+
+  final PaymentDetails initial;
+  final double Function(double amount) venmoFee;
+
+  @override
+  State<_MarkPaidDialog> createState() => _MarkPaidDialogState();
+}
+
+class _MarkPaidDialogState extends State<_MarkPaidDialog> {
+  late PaymentDetails _paid = widget.initial;
+  String? _error;
+
+  void _save() {
+    if (_paid.method == null) {
+      return setState(() => _error = 'Pick how it was paid.');
+    }
+    if (_paid.amount == null) {
+      return setState(() => _error = 'Enter the amount paid.');
+    }
+    Navigator.of(context).pop(_paid);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      key: const Key('markPaidDialog'),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      title: const Text('Mark as paid'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PaymentFields(
+                initial: _paid,
+                lastDate: DateTime.now(),
+                venmoFee: widget.venmoFee,
+                onChanged: (p) => setState(() {
+                  _paid = p;
+                  _error = null;
+                }),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
+      ],
     );
   }
 }

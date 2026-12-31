@@ -54,14 +54,32 @@ ClientContact billRecipient(SavedAddress client, [ClientJobEntry? session]) {
   return client.everyone.where(reachable).firstOrNull ?? client.primaryContact;
 }
 
-/// The bill's message: amount, session day, and (with Stripe) where to
-/// pay ([link], or [linkToken] until the link is made). A session still
-/// ahead is asked to be paid ahead; a bill for extras says what it's for.
+/// How to pay [method] in a bill: "You can pay by Venmo to @handle."
+/// ([venmo], [zelle] from Settings), or "" when it isn't known.
+String payHowText(
+  PreferredPayment? method, {
+  String venmo = '',
+  String zelle = '',
+}) => switch (method) {
+  PreferredPayment.venmo =>
+    venmo.isEmpty ? 'You can pay by Venmo.' : 'You can pay by Venmo to $venmo.',
+  PreferredPayment.zelle =>
+    zelle.isEmpty ? 'You can pay by Zelle.' : 'You can pay by Zelle to $zelle.',
+  PreferredPayment.check => 'You can pay by check.',
+  PreferredPayment.cash => 'You can pay in cash.',
+  PreferredPayment.creditCard || null => '',
+};
+
+/// The bill's message: amount, session day, and where to pay: the Stripe
+/// [link] (or [linkToken] until it's made), else [payHow]. A session
+/// still ahead is asked to be paid ahead; a bill for extras says what
+/// it's for.
 String billMessage({
   required String name,
   required ClientJobEntry session,
   required double? amount,
   String? link,
+  String payHow = '',
 }) {
   final first = name.trim().split(RegExp(r'\s+')).first;
   final d = session.scheduled?.start ?? session.start;
@@ -84,7 +102,8 @@ String billMessage({
         '$hi, here\'s the bill for your organizing session on '
         '${formatShortDate(d)}$total.';
   }
-  return link == null ? '$bill Thank you!' : '$bill You can pay here: $link';
+  if (link != null) return '$bill You can pay here: $link';
+  return [bill, if (payHow.isNotEmpty) payHow, 'Thank you!'].join(' ');
 }
 
 class _SendBillDialog extends ConsumerStatefulWidget {
@@ -148,6 +167,19 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
 
   bool get _stripe => ref.read(stripeKeyProvider) != null;
 
+  /// How the session is to be paid (picked on it, else the payer's way).
+  PreferredPayment? get _method => payMethodOf(_client!, widget.session);
+
+  /// The bill carries a Stripe link: Stripe is connected, and it's paid
+  /// by card (or it isn't known how).
+  bool get _linked => _stripe && paysByStripe(_client!, widget.session);
+
+  /// How to pay, for a bill without a Stripe link.
+  String _payHow() {
+    final biz = ref.read(settingsProvider).business;
+    return payHowText(_method, venmo: biz.venmoHandle, zelle: biz.zelle);
+  }
+
   /// The link the bill will carry, as it is now (null: not made yet, or
   /// no Stripe).
   String? _currentLink() {
@@ -170,7 +202,8 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
       name: _to.name,
       session: widget.session,
       amount: parseAmount(_amount.text),
-      link: _stripe ? (_currentLink() ?? linkToken) : null,
+      link: _linked ? (_currentLink() ?? linkToken) : null,
+      payHow: _payHow(),
     );
   }
 
@@ -203,7 +236,7 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
     final stripe = ref.read(stripeProvider.notifier);
     var text = _message.text;
     String? url;
-    if (_stripe) {
+    if (_linked) {
       // Make the link (or a new one if the amount changed).
       if (_linkNeedsReplacing()) {
         final error = await stripe.turnOffLink(client.id, widget.session);
@@ -228,7 +261,12 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
           ? text
           : '$text\n$url';
     } else {
-      // No Stripe: just mark it billed.
+      // Paid another way: a Stripe link sent before is turned off, so it
+      // can't be paid as well. Then it's just marked billed.
+      if (_stripe && billingFor(client, widget.session).link != null) {
+        final error = await stripe.turnOffLink(client.id, widget.session);
+        if (error != null) return _fail(error);
+      }
       final now = _client!;
       final billing = billingFor(now, widget.session);
       if (billing.status == BillingStatus.needToBill) {
@@ -304,8 +342,10 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
         .watch(addressesProvider)
         .where((c) => c.id == widget.clientId)
         .firstOrNull;
-    final stripe = ref.watch(stripeKeyProvider) != null;
+    final connected = ref.watch(stripeKeyProvider) != null;
     if (client == null) return const SizedBox.shrink();
+    final method = payMethodOf(client, widget.session);
+    final stripe = connected && paysByStripe(client, widget.session);
     final billing = billingFor(client, widget.session);
     final link = billing.link;
     final date = formatShortDate(
@@ -329,7 +369,15 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
     final people = [client.primaryContact, ...client.contacts];
     final replacing = _linkNeedsReplacing();
     if (_reviewing) {
-      return _reviewDialog(context, client, billing, stripe, replacing);
+      return _reviewDialog(
+        context,
+        client,
+        billing,
+        stripe,
+        replacing,
+        method: method,
+        connected: connected,
+      );
     }
 
     return AlertDialog(
@@ -358,7 +406,12 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
               ),
               const SizedBox(height: 4),
               Text(
-                !stripe
+                key: const Key('billPayHint'),
+                !stripe && method != null
+                    ? 'Paid by ${method.label}: no Stripe link. '
+                          '${_payByHandHint(method)}Change how it\'s paid on '
+                          'the session\'s details.'
+                    : !stripe
                     ? 'Connect Stripe in Settings to include a payment link '
                           'that marks the session paid by itself.'
                     : link == null
@@ -462,7 +515,7 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
         ),
       ),
       actions: [
-        if (link != null)
+        if (link != null && connected)
           TextButton(
             onPressed: _busy ? null : _turnOff,
             child: const Text('Turn off link'),
@@ -481,14 +534,28 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
     );
   }
 
+  /// "Venmo handle" or "Zelle email or phone" when the bill is paid that
+  /// way and it isn't set in Settings.
+  String? _missingHandle(PreferredPayment? method) {
+    final biz = ref.read(settingsProvider).business;
+    return switch (method) {
+      PreferredPayment.venmo when biz.venmo.trim().isEmpty => 'Venmo handle',
+      PreferredPayment.zelle when biz.zelle.trim().isEmpty =>
+        'Zelle email or phone',
+      _ => null,
+    };
+  }
+
   /// The bill as it will go, to check before anything is made or sent.
   Widget _reviewDialog(
     BuildContext context,
     SavedAddress client,
     SessionBilling billing,
     bool stripe,
-    bool replacing,
-  ) {
+    bool replacing, {
+    required PreferredPayment? method,
+    required bool connected,
+  }) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
@@ -559,7 +626,16 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
       BillVia.email => 'By email to ${_to.email}',
       BillVia.copy => 'Copied, for you to paste and send',
     };
-    final pay = !stripe
+    final pay = !stripe && method != null
+        ? [
+            'By ${method.label}, no Stripe link.',
+            if (connected && link != null)
+              'The ${money(link.amount)} Stripe link sent '
+                  '${formatShortDate(link.createdOn)} is turned off, so it '
+                  'can\'t be paid as well.',
+            'Record the payment on the session when it comes in.',
+          ].join(' ')
+        : !stripe
         ? 'No payment link: Stripe isn\'t connected.'
         : link == null
         ? 'A new Stripe payment link for ${money(amount)} is made when you '
@@ -615,6 +691,12 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
                       ),
                     heading('Payment'),
                     Text(pay),
+                    if (_missingHandle(method) case final what?)
+                      warning(
+                        'Your $what isn\'t set in Settings, so the message '
+                        'doesn\'t say where to send it.',
+                        key: const Key('billNoHandle'),
+                      ),
                     heading('Message'),
                     Container(
                       padding: const EdgeInsets.all(10),
@@ -715,6 +797,13 @@ class _SendBillDialogState extends ConsumerState<_SendBillDialog> {
       line(x.description, money(x.amount)),
   ];
 }
+
+/// What a bill paid by [method] needs from Settings, if it's missing.
+String _payByHandHint(PreferredPayment method) => switch (method) {
+  PreferredPayment.venmo || PreferredPayment.zelle =>
+    'The message says where to send it (from Settings). ',
+  _ => '',
+};
 
 /// The extra expenses on [session], billed with it.
 List<SessionExtra> billingExtras(ClientJobEntry session) =>

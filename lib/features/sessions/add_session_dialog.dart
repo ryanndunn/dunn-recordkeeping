@@ -23,22 +23,45 @@ const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 /// Books a session: the client ([clientId], or picked here), day, start
 /// and end, who pays, and notes. Shows where it is, the rate, how the
 /// payer likes to pay, and the price with any night, weekend or travel
-/// fees. The drive is recorded by the phone, so isn't asked for. Returns
-/// the new booking's ID, or null if nothing was booked.
+/// fees. The drive is recorded by the phone, so isn't asked for.
+///
+/// Or, with "Pencil in only" ([pencil] to start that way), just marks the
+/// client, day and times on the calendar, for someone who hasn't said yes
+/// yet. [hold], pencilled in before for [clientId], opens it to change,
+/// or (with [pencil] false) to make it a session. Returns the new
+/// booking's (or hold's) ID, or null if nothing was saved.
 Future<String?> showAddSessionDialog(
   BuildContext context, {
   String? clientId,
   DateTime? start,
+  bool pencil = false,
+  ScheduledJob? hold,
 }) => showDialog<String>(
   context: context,
-  builder: (_) => AddSessionDialog(clientId: clientId, initialStart: start),
+  builder: (_) => AddSessionDialog(
+    clientId: clientId,
+    initialStart: start,
+    pencil: pencil,
+    hold: hold,
+  ),
 );
 
 class AddSessionDialog extends ConsumerStatefulWidget {
-  const AddSessionDialog({super.key, this.clientId, this.initialStart});
+  const AddSessionDialog({
+    super.key,
+    this.clientId,
+    this.initialStart,
+    this.pencil = false,
+    this.hold,
+  });
 
   final String? clientId;
   final DateTime? initialStart;
+  final bool pencil;
+
+  /// Time pencilled in before (for [clientId]), to change or make a
+  /// session.
+  final ScheduledJob? hold;
 
   @override
   ConsumerState<AddSessionDialog> createState() => _AddSessionState();
@@ -49,17 +72,26 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
   static const _defaultLength = Duration(hours: 3);
 
   late String? _clientId = widget.clientId;
+
+  /// Just pencil the client in on the calendar, not a session.
+  late bool _pencil = widget.pencil;
   late DateTime _day = () {
-    final s = widget.initialStart;
+    final s = widget.hold?.start ?? widget.initialStart;
     if (s != null) return DateTime(s.year, s.month, s.day);
     final tomorrow = ref.read(clockProvider)().add(const Duration(days: 1));
     return DateTime(tomorrow.year, tomorrow.month, tomorrow.day);
   }();
-  late TimeOfDay _start = widget.initialStart != null
-      ? TimeOfDay.fromDateTime(widget.initialStart!)
-      : const TimeOfDay(hour: 9, minute: 0);
-  late TimeOfDay _end = TimeOfDay.fromDateTime(_at(_start).add(_defaultLength));
+  late TimeOfDay _start = switch (widget.hold?.start ?? widget.initialStart) {
+    final s? => TimeOfDay.fromDateTime(s),
+    null => const TimeOfDay(hour: 9, minute: 0),
+  };
+  late TimeOfDay _end = TimeOfDay.fromDateTime(
+    widget.hold?.end ?? _at(_start).add(_defaultLength),
+  );
   String? _payerId;
+
+  /// How it's to be paid, if picked (null: how the payer likes to pay).
+  PreferredPayment? _payWith;
 
   /// The client's addresses it goes to (empty: just the main one).
   List<String> _stops = const [];
@@ -78,7 +110,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
   /// Planned, but the day isn't picked yet.
   bool _undated = false;
   bool _saving = false;
-  final _notes = TextEditingController();
+  late final _notes = TextEditingController(text: widget.hold?.notes ?? '');
 
   @override
   void dispose() {
@@ -144,8 +176,22 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
 
   Future<void> _save(SavedAddress client) async {
     setState(() => _saving = true);
+    // Made from time pencilled in: the same ID, so its calendar event
+    // becomes the session's.
+    final id = widget.hold?.id ?? _uuid.v4();
+    if (_pencil) {
+      final hold = ScheduledJob(
+        id: id,
+        start: _at(_start),
+        end: _at(_end),
+        notes: _notes.text.trim(),
+      );
+      await saveHold(ref, clientId: client.id, hold: hold);
+      if (mounted) Navigator.of(context).pop(id);
+      return;
+    }
     final job = ScheduledJob(
-      id: _uuid.v4(),
+      id: id,
       start: _at(_start),
       end: _at(_end),
       notes: _notes.text.trim(),
@@ -155,12 +201,14 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
       droveSeparately: _team.length > 1 && _apart,
     );
     final payer = _payerId ?? client.defaultPayer.id;
+    final usualWay = client.payer(payer).payment;
     await saveBooking(
       ref,
       clientId: client.id,
       job: job,
       choices: true,
       payerId: payer == client.defaultPayer.id ? null : payer,
+      payWith: _payWith == usualWay ? null : _payWith,
       surcharge: _surcharge ? null : false,
       travelAmount: _travelSet,
       extras: _extras,
@@ -186,7 +234,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
       final t? when t.from == biz.travelFrom => t,
       _ => null,
     };
-    final price = client == null || !_valid
+    final price = client == null || !_valid || _pencil
         ? null
         : priceOf(
             client,
@@ -212,9 +260,12 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
 
     return AlertDialog(
       title: Text(
-        widget.clientId != null && client != null
-            ? 'Add session · ${client.name}'
-            : 'Add session',
+        [
+          _pencil
+              ? (widget.hold != null ? 'Pencilled in' : 'Pencil in')
+              : (widget.hold != null ? 'Make it a session' : 'Add session'),
+          if (widget.clientId != null && client != null) client.name,
+        ].join(' · '),
       ),
       content: SizedBox(
         width: 440,
@@ -240,11 +291,28 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                   onSelected: (id) => setState(() {
                     _clientId = id;
                     _payerId = null;
+                    _payWith = null;
                     _stops = const [];
                   }),
                 ),
                 const SizedBox(height: 8),
               ],
+              SwitchListTile(
+                key: const Key('addSessionHold'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                secondary: const Icon(Icons.edit_calendar_outlined),
+                value: _pencil,
+                onChanged: (v) => setState(() {
+                  _pencil = v;
+                  if (v) _undated = false;
+                }),
+                title: const Text('Pencil in only'),
+                subtitle: const Text(
+                  'Just their name and time on the calendar, until they say '
+                  'yes. Make it a session from the calendar later.',
+                ),
+              ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 enabled: !_undated,
@@ -257,19 +325,20 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                 subtitle: const Text('Day'),
                 onTap: _pickDay,
               ),
-              CheckboxListTile(
-                key: const Key('addSessionUndated'),
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                controlAffinity: ListTileControlAffinity.leading,
-                value: _undated,
-                onChanged: (v) => setState(() => _undated = v ?? false),
-                title: const Text('No date yet'),
-                subtitle: const Text(
-                  'Listed as Not scheduled, off the calendar, until you '
-                  'pick a day.',
+              if (!_pencil)
+                CheckboxListTile(
+                  key: const Key('addSessionUndated'),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _undated,
+                  onChanged: (v) => setState(() => _undated = v ?? false),
+                  title: const Text('No date yet'),
+                  subtitle: const Text(
+                    'Listed as Not scheduled, off the calendar, until you '
+                    'pick a day.',
+                  ),
                 ),
-              ),
               Row(
                 children: [
                   Expanded(
@@ -297,7 +366,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                   'The end time must be after the start time.',
                   style: TextStyle(color: theme.colorScheme.error),
                 ),
-              if (team.isNotEmpty) ...[
+              if (team.isNotEmpty && !_pencil) ...[
                 const SizedBox(height: 8),
                 Text('Team', style: theme.textTheme.labelLarge),
                 TeamPicker(
@@ -310,7 +379,7 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                   }),
                 ),
               ],
-              if (client != null) ...[
+              if (client != null && !_pencil) ...[
                 if (client.locations.isEmpty) ...[
                   const SizedBox(height: 4),
                   Text(client.address, style: muted),
@@ -350,13 +419,42 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
                         ),
                       ),
                   ],
-                  onChanged: (id) => setState(() => _payerId = id),
+                  onChanged: (id) => setState(() {
+                    _payerId = id;
+                    // A new payer: their own way to pay.
+                    _payWith = null;
+                  }),
                 ),
-                if (payer.payment == null && payer.taxReceipt == null)
+                const SizedBox(height: 12),
+                DropdownButtonFormField<PreferredPayment>(
+                  key: ValueKey('addSessionPayWith:${payer.id}'),
+                  initialValue: _payWith ?? payer.payment,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Payment method',
+                    prefixIcon: Icon(Icons.account_balance_wallet_outlined),
+                  ),
+                  hint: const Text('Pick how it\'s paid'),
+                  items: [
+                    for (final m in PreferredPayment.values)
+                      DropdownMenuItem(
+                        value: m,
+                        child: Text(
+                          m == payer.payment
+                              ? '${m.label} (how they like to pay)'
+                              : m.label,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (m) => setState(() => _payWith = m),
+                ),
+                if (payer.payment == null && _payWith == null)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
-                      'How they pay isn\'t set. Add it on the client\'s page.',
+                      'How they like to pay isn\'t set. Pick it here, or '
+                      'add it on the client\'s page.',
                       style: theme.textTheme.bodySmall,
                     ),
                   ),
@@ -444,7 +542,11 @@ class _AddSessionState extends ConsumerState<AddSessionDialog> {
           onPressed: client != null && _valid && !_travelBad && !_saving
               ? () => _save(client)
               : null,
-          child: const Text('Add session'),
+          child: Text(
+            _pencil
+                ? (widget.hold != null ? 'Save' : 'Pencil in')
+                : (widget.hold != null ? 'Make it a session' : 'Add session'),
+          ),
         ),
       ],
     );

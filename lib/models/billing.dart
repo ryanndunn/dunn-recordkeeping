@@ -59,6 +59,7 @@ class SessionBilling {
     this.amount,
     this.stripeId,
     this.link,
+    this.fee,
   });
 
   /// A session nothing has been recorded for.
@@ -81,6 +82,10 @@ class SessionBilling {
   /// The Stripe payment link sent for it, until it's paid.
   final SessionPaymentLink? link;
 
+  /// What the payment service kept (Venmo's fee), paid by the business.
+  /// Null: not recorded (worked out from the Venmo rate). Only while paid.
+  final double? fee;
+
   /// The same, without the payment link (e.g. once it's turned off).
   SessionBilling withoutLink() => SessionBilling(
     status: status,
@@ -88,6 +93,7 @@ class SessionBilling {
     paidOn: paidOn,
     amount: amount,
     stripeId: stripeId,
+    fee: fee,
   );
 
   Map<String, dynamic> toJson() => {
@@ -97,6 +103,7 @@ class SessionBilling {
       if (paidOn != null) 'paidOn': dateOnly(paidOn!),
       if (amount != null) 'amount': amount,
       if (stripeId != null) 'stripeId': stripeId,
+      if (fee != null) 'fee': fee,
     },
     if (status != BillingStatus.paid && link != null) 'link': link!.toJson(),
   };
@@ -115,6 +122,7 @@ class SessionBilling {
         : DateTime.parse(json['paidOn'] as String),
     amount: (json['amount'] as num?)?.toDouble(),
     stripeId: json['stripeId'] as String?,
+    fee: (json['fee'] as num?)?.toDouble(),
     link: json['link'] is Map<String, dynamic>
         ? SessionPaymentLink.fromJson(json['link'] as Map<String, dynamic>)
         : null,
@@ -128,11 +136,12 @@ class SessionBilling {
       other.paidOn == paidOn &&
       other.amount == amount &&
       other.stripeId == stripeId &&
+      other.fee == fee &&
       other.link == link;
 
   @override
   int get hashCode =>
-      Object.hash(status, method, paidOn, amount, stripeId, link);
+      Object.hash(status, method, paidOn, amount, stripeId, link, fee);
 }
 
 /// A one-time Stripe payment link made for a session.

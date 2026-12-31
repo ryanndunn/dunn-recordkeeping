@@ -53,6 +53,7 @@ class _Item {
     required this.onTap,
     this.clientId,
     this.booking,
+    this.pencilled = false,
   });
 
   final DateTime start;
@@ -66,6 +67,10 @@ class _Item {
   final String? clientId;
   final ScheduledJob? booking;
 
+  /// [booking] is time pencilled in, not a session yet (drawn faded, and
+  /// can be dragged too).
+  final bool pencilled;
+
   bool get session => booking != null;
 }
 
@@ -75,8 +80,8 @@ Duration _driveBuffer(SavedAddress c) =>
     Duration(minutes: (c.travel?.minutes ?? 30).clamp(15, 90));
 
 /// Busy times from [events] (timed events shown as busy, not the app's
-/// own session events) and [clients]' sessions, with drive time around
-/// each session.
+/// own session events) and [clients]' sessions and time pencilled in,
+/// with drive time around each.
 List<TimeSpan> busyTimes(
   List<CalendarEvent> events,
   List<SavedAddress> clients,
@@ -86,7 +91,7 @@ List<TimeSpan> busyTimes(
       (start: e.start, end: e.end),
   for (final c in clients)
     if (c.status != ClientStatus.archived)
-      for (final b in c.scheduled)
+      for (final b in [...c.scheduled, ...c.holds])
         if (!b.undated)
           (
             start: b.start.subtract(_driveBuffer(c)),
@@ -291,6 +296,89 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
   Future<void> _bookAt(DateTime start) =>
       showAddSessionDialog(context, start: start);
 
+  /// Pencils a client in, not a session yet.
+  Future<void> _pencilIn() => showAddSessionDialog(context, pencil: true);
+
+  /// Time pencilled in for a client was tapped: make it a session, change
+  /// it, or take it off.
+  Future<void> _openHold(SavedAddress c, ScheduledJob h) async {
+    final end = h.end ?? h.start.add(const Duration(hours: 3));
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('${c.name} · pencilled in'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${_weekdays[h.start.weekday - 1]} '
+              '${h.start.month}/${h.start.day}, '
+              '${formatClock(h.start)} – ${formatClock(end)}',
+            ),
+            if (h.notes.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(h.notes),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              'Not a session yet: nothing is billed or reminded for it.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            key: const Key('holdRemove'),
+            onPressed: () => Navigator.pop(context, 'remove'),
+            child: const Text('Remove'),
+          ),
+          TextButton(
+            key: const Key('holdChange'),
+            onPressed: () => Navigator.pop(context, 'change'),
+            child: const Text('Change'),
+          ),
+          FilledButton(
+            key: const Key('holdToSession'),
+            onPressed: () => Navigator.pop(context, 'session'),
+            child: const Text('Make it a session'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'session' || 'change':
+        await showAddSessionDialog(
+          context,
+          clientId: c.id,
+          hold: h,
+          pencil: choice == 'change',
+        );
+      case 'remove':
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text('Remove ${c.name}\'s pencilled-in time?'),
+            content: const Text('It comes off the calendar.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Keep'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Remove'),
+              ),
+            ],
+          ),
+        );
+        if (ok == true && mounted) {
+          await removeHold(ref, clientId: c.id, holdId: h.id);
+        }
+    }
+  }
+
   /// A session was dragged to [start] (same length): asks, then moves it.
   Future<void> _moveTo(_Item item, DateTime start) async {
     final b = item.booking!;
@@ -302,7 +390,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Move ${item.title}\'s session?'),
+        title: Text(
+          item.pencilled
+              ? 'Move ${item.title}\'s pencilled-in time?'
+              : 'Move ${item.title}\'s session?',
+        ),
         content: Text(
           'To ${_weekdays[start.weekday - 1]} ${start.month}/${start.day}, '
           '${formatClock(start)} – ${formatClock(end)}.',
@@ -320,6 +412,13 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
       ),
     );
     if (ok != true || !mounted) return;
+    if (item.pencilled) {
+      return saveHold(
+        ref,
+        clientId: item.clientId!,
+        hold: b.copyWith(start: start, end: end),
+      );
+    }
     await saveBooking(
       ref,
       clientId: item.clientId!,
@@ -457,6 +556,21 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                 wholeDay: false,
               );
             }
+            for (final h in c.holds) {
+              place(
+                _Item(
+                  start: h.start,
+                  end: h.end ?? h.start.add(const Duration(hours: 1)),
+                  title: c.name,
+                  color: scheme.outline,
+                  clientId: c.id,
+                  booking: h,
+                  pencilled: true,
+                  onTap: () => _openHold(c, h),
+                ),
+                wholeDay: false,
+              );
+            }
           }
           final busy = busyTimes(cal.events, clients);
 
@@ -493,6 +607,12 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                       child: const Text('Today'),
                     ),
                     const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      key: const Key('pencilIn'),
+                      onPressed: _pencilIn,
+                      icon: const Icon(Icons.edit_calendar_outlined),
+                      label: const Text('Pencil in'),
+                    ),
                     FilledButton.icon(
                       onPressed: _showOpenings,
                       icon: const Icon(Icons.event_available_outlined),
@@ -639,6 +759,7 @@ class _Legend extends StatelessWidget {
               _nightColor(theme.colorScheme),
               'Open, night or weekend rate',
             ),
+          swatch(_pencilColor(theme.colorScheme), 'Pencilled in'),
           Text(
             defaultTargetPlatform == TargetPlatform.android
                 ? 'Tap open time to book · hold a session to move it'
@@ -652,6 +773,9 @@ class _Legend extends StatelessWidget {
     );
   }
 }
+
+/// Time pencilled in: grey, so it reads as not booked yet.
+Color _pencilColor(ColorScheme s) => s.surfaceContainerHighest;
 
 Color _openColor(ColorScheme s) => s.brightness == Brightness.dark
     ? const Color(0xFF2E7D32).withValues(alpha: 0.35)
@@ -1102,18 +1226,24 @@ class _DayColumn extends StatelessWidget {
                         24 * _hourHeight,
                       );
                       final colWidth = (width - 4) / layout[i].columns;
-                      final fg = item.session
+                      final fg = item.pencilled
+                          ? scheme.onSurfaceVariant
+                          : item.session
                           ? scheme.onPrimaryContainer
                           : _onColor(item.color);
                       Widget block({double opacity = 1}) => Opacity(
                         opacity: opacity,
                         child: Material(
-                          color: item.session
+                          color: item.pencilled
+                              ? _pencilColor(scheme)
+                              : item.session
                               ? scheme.primaryContainer
                               : item.color,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(4),
-                            side: item.session
+                            side: item.pencilled
+                                ? BorderSide(color: scheme.outline)
+                                : item.session
                                 ? BorderSide(color: scheme.primary, width: 1.5)
                                 : BorderSide.none,
                           ),
@@ -1126,15 +1256,21 @@ class _DayColumn extends StatelessWidget {
                                 vertical: 2,
                               ),
                               child: Text(
-                                height < 34
-                                    ? item.title
-                                    : '${item.title}\n'
-                                          '${formatClock(item.start)} – '
-                                          '${formatClock(item.end)}',
+                                [
+                                  item.pencilled
+                                      ? '${item.title} (pencilled in)'
+                                      : item.title,
+                                  if (height >= 34)
+                                    '${formatClock(item.start)} – '
+                                        '${formatClock(item.end)}',
+                                ].join('\n'),
                                 overflow: TextOverflow.fade,
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   color: fg,
-                                  fontWeight: item.session
+                                  fontStyle: item.pencilled
+                                      ? FontStyle.italic
+                                      : null,
+                                  fontWeight: item.session && !item.pencilled
                                       ? FontWeight.w600
                                       : null,
                                 ),

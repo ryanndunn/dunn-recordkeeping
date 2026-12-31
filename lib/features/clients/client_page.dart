@@ -16,6 +16,7 @@ import '../../widgets/address_search_field.dart';
 import '../../widgets/client_dialog.dart' show looksLikeEmail;
 import '../../widgets/page_body.dart';
 import '../../services/client_jobs.dart';
+import '../../services/club.dart' show clockTime, longDay;
 import '../../services/pricing.dart' show travelFee;
 import '../../services/client_list.dart' show clientNamed, nameTakenMessage;
 import '../../services/people_match.dart' show emailOwner, emailTakenMessage;
@@ -586,6 +587,10 @@ class _ClientDetails extends ConsumerWidget {
         ),
         const SizedBox(height: 16),
         _ContactButtons(client: c),
+        if (consultationToShow(c) case final at?) ...[
+          const SizedBox(height: 16),
+          _ConsultationCard(at: at, now: now),
+        ],
         if (!signed) ...[const SizedBox(height: 24), ...policyDoc],
         const SizedBox(height: 24),
         _SectionTitle('Notes'),
@@ -759,6 +764,64 @@ SavedAddress withStatus(SavedAddress c, ClientStatus next, DateTime today) {
         ? DateTime(day.year, day.month, day.day)
         : null,
   );
+}
+
+/// When [c]'s consultation is booked for, while they're still waiting on
+/// it (status Pending consultation or Consultation scheduled); else null.
+DateTime? consultationToShow(SavedAddress c) =>
+    c.status == ClientStatus.consultation ||
+        c.status == ClientStatus.consultationScheduled
+    ? c.consultationAt
+    : null;
+
+/// "Today", "Tomorrow" or "Thursday, January 7, 2027" for [at], seen [now].
+String consultationDay(DateTime at, DateTime now) {
+  final day = DateTime(at.year, at.month, at.day);
+  final today = DateTime(now.year, now.month, now.day);
+  final days = day.difference(today).inDays;
+  if (days == 0) return 'Today';
+  if (days == 1) return 'Tomorrow';
+  return '${longDay(at)}, ${at.year}';
+}
+
+/// The booked consultation: its day and time (or that it's passed, so
+/// the status can move on).
+class _ConsultationCard extends StatelessWidget {
+  const _ConsultationCard({required this.at, required this.now});
+
+  final DateTime at;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final passed = at.isBefore(now);
+    final when = '${consultationDay(at, now)} · ${clockTime(at)}';
+    return Card.filled(
+      key: const Key('consultationCard'),
+      margin: EdgeInsets.zero,
+      color: passed ? scheme.surfaceContainerHighest : scheme.primaryContainer,
+      child: ListTile(
+        leading: Icon(
+          Icons.event_available_outlined,
+          color: passed ? scheme.onSurfaceVariant : scheme.onPrimaryContainer,
+        ),
+        title: Text(
+          passed ? 'Consultation was $when' : 'Consultation $when',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: passed ? null : scheme.onPrimaryContainer,
+          ),
+        ),
+        subtitle: Text(
+          passed
+              ? 'Change the status once it\'s done.'
+              : 'Booked on the calendar.',
+          style: TextStyle(color: passed ? null : scheme.onPrimaryContainer),
+        ),
+      ),
+    );
+  }
 }
 
 /// Avatar, name (with a pencil to rename) and the status menu.

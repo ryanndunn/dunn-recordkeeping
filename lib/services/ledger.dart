@@ -32,7 +32,10 @@ bool isContactFormHeader(List<String> header) {
 
 /// Responses to the Dunn Club interest form (header first), oldest first.
 /// Rows without an email are skipped.
-List<ClubRegistration> parseClubResponses(List<List<String>> rows) {
+List<ClubRegistration> parseClubResponses(
+  List<List<String>> rows, {
+  DateTime Function(DateTime)? toLocal,
+}) {
   if (rows.isEmpty) return const [];
   final header = [for (final h in rows.first) h.trim().toLowerCase()];
   int col(bool Function(String h) test) => header.indexWhere(test);
@@ -53,7 +56,7 @@ List<ClubRegistration> parseClubResponses(List<List<String>> rows) {
     out.add(
       ClubRegistration(
         id: '$stamp|$e',
-        at: parseFormTimestamp(stamp) ?? DateTime(1970),
+        at: parseFormTimestamp(stamp, toLocal) ?? DateTime(1970),
         email: e,
         name: at(row, name),
         mailingList: list.isEmpty ? null : list.startsWith('y'),
@@ -68,6 +71,16 @@ List<ClubRegistration> parseClubResponses(List<List<String>> rows) {
 
 // -------------------------------------------------------------- payments
 
+/// Venmo's fee on a payment: as recorded, or else worked out from the
+/// rate ([venmoFee]). 0 for other ways of paying.
+double paymentFee(
+  PaymentMethod? method,
+  double? recorded,
+  double amount,
+  double Function(double amount)? venmoFee,
+) =>
+    method != PaymentMethod.venmo ? 0 : recorded ?? venmoFee?.call(amount) ?? 0;
+
 /// Every payment received: sessions marked paid on client pages, Dunn
 /// Club webinars paid for ([club]), payments entered by hand, and Stripe
 /// payments. Newest first. A session paid through Stripe is counted once,
@@ -78,6 +91,7 @@ List<LedgerPayment> allPayments({
   List<LedgerPayment> club = const [],
   List<StripePayment> stripe = const [],
   Map<String, StripeDecision> stripeDecisions = const {},
+  double Function(double amount)? venmoFee,
 }) {
   final out = <LedgerPayment>[];
   final byId = {for (final c in clients) c.id: c};
@@ -100,13 +114,14 @@ List<LedgerPayment> allPayments({
       final charge = c.charges.where((x) => x.id == e.key).firstOrNull;
       final day = _dayKey(e.key);
       final sessionDay = booked?.start ?? charge?.date ?? day;
+      final amount =
+          b.amount ?? charge?.amount ?? booked?.billFor(c.hourlyRate) ?? 0;
       out.add(
         LedgerPayment(
           id: 'session:${c.id}:${e.key}',
           kind: PaymentKind.session,
           date: b.paidOn ?? sessionDay ?? DateTime(1970),
-          amount:
-              b.amount ?? charge?.amount ?? booked?.billFor(c.hourlyRate) ?? 0,
+          amount: amount,
           source: IncomeSource.session,
           from: c.name,
           description: charge != null
@@ -116,6 +131,7 @@ List<LedgerPayment> allPayments({
               : 'Session ${_short(sessionDay)}',
           method: b.method,
           clientId: c.id,
+          fee: paymentFee(b.method, b.fee, amount, venmoFee),
         ),
       );
     }
@@ -175,6 +191,7 @@ List<LedgerPayment> allPayments({
         description: m.description,
         method: m.method,
         notes: m.notes,
+        fee: paymentFee(m.method, m.fee, m.amount, venmoFee),
       ),
     );
   }
@@ -184,6 +201,32 @@ List<LedgerPayment> allPayments({
     return byDate != 0 ? byDate : b.id.compareTo(a.id);
   });
   return out;
+}
+
+/// Venmo's fees as business expenses, one per month (Venmo takes them out
+/// of each payment, so they never show up as a charge).
+List<Expense> venmoFeeExpenses(List<LedgerPayment> payments) {
+  final byMonth = <DateTime, List<LedgerPayment>>{};
+  for (final p in payments) {
+    if (p.method != PaymentMethod.venmo || p.fee <= 0) continue;
+    (byMonth[DateTime(p.date.year, p.date.month)] ??= []).add(p);
+  }
+  return [
+    for (final e in byMonth.entries)
+      Expense(
+        id: 'venmofees:${e.key.year}-${_two(e.key.month)}',
+        // The month's last fee, so the month reads right in the table.
+        date: e.value.map((p) => p.date).reduce((a, b) => a.isAfter(b) ? a : b),
+        amount:
+            (e.value.fold<double>(0, (s, p) => s + p.fee) * 100).round() / 100,
+        category: ExpenseCategory.fees,
+        vendor: 'Venmo',
+        method: 'Taken from payments',
+        notes: e.value.length == 1
+            ? 'Fee on 1 Venmo payment'
+            : 'Fees on ${e.value.length} Venmo payments',
+      ),
+  ];
 }
 
 /// The day in a "day:2026-11-14" billing key (sessions from before

@@ -98,6 +98,75 @@ class BusinessSettingsSection extends ConsumerWidget {
             await set(biz.copyWith(address: input.place.relabel(input.name)));
           },
         ),
+        ListTile(
+          key: const Key('venmoHandle'),
+          leading: const Icon(Icons.account_balance_wallet_outlined),
+          title: const Text('Venmo'),
+          subtitle: Text(
+            biz.venmo.isEmpty
+                ? 'Not set. Bills paid by Venmo say where to send it.'
+                : biz.venmoHandle,
+          ),
+          trailing: const Icon(Icons.edit_outlined),
+          onTap: () async {
+            final v = await _askText(
+              context,
+              title: 'Venmo handle',
+              initial: biz.venmo,
+              hint: '@Your-Business',
+            );
+            if (v != null) await set(biz.copyWith(venmo: v));
+          },
+        ),
+        ListTile(
+          key: const Key('venmoFeeRate'),
+          leading: const Icon(Icons.percent),
+          title: const Text('Venmo fee'),
+          subtitle: Text(
+            '${biz.venmoFeeText} per payment, paid by the business (not '
+            'the client). Counted as a payment fee expense.',
+          ),
+          trailing: const Icon(Icons.edit_outlined),
+          onTap: () async {
+            final pct = await _askNumber(
+              context,
+              title: 'Venmo fee: percent of each payment',
+              initial: biz.venmoFeePercent,
+              suffix: '%',
+              decimals: true,
+            );
+            if (pct == null || !context.mounted) return;
+            final fixed = await _askNumber(
+              context,
+              title: 'Venmo fee: plus per payment',
+              initial: biz.venmoFeeFixed,
+              prefix: '\$ ',
+              decimals: true,
+            );
+            if (fixed == null) return;
+            await set(biz.copyWith(venmoFeePercent: pct, venmoFeeFixed: fixed));
+          },
+        ),
+        ListTile(
+          key: const Key('zelleTo'),
+          leading: const Icon(Icons.account_balance_outlined),
+          title: const Text('Zelle'),
+          subtitle: Text(
+            biz.zelle.isEmpty
+                ? 'Not set. Bills paid by Zelle say where to send it.'
+                : biz.zelle,
+          ),
+          trailing: const Icon(Icons.edit_outlined),
+          onTap: () async {
+            final v = await _askText(
+              context,
+              title: 'Zelle email or phone',
+              initial: biz.zelle,
+              hint: 'name@example.com or 410-555-0100',
+            );
+            if (v != null) await set(biz.copyWith(zelle: v));
+          },
+        ),
         section('Pricing'),
         SwitchListTile(
           secondary: const Icon(Icons.nightlight_outlined),
