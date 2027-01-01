@@ -793,7 +793,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Settings'));
+      await tester.tap(
+        find.byKey(const Key('openSettings')).hitTestable().first,
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Sign in with Google'), findsOneWidget);
@@ -840,7 +842,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Settings'));
+      await tester.tap(
+        find.byKey(const Key('openSettings')).hitTestable().first,
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
       await tester.pumpAndSettle();
@@ -895,7 +899,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Settings'));
+      await tester.tap(
+        find.byKey(const Key('openSettings')).hitTestable().first,
+      );
       await tester.pumpAndSettle();
       expect(find.text('Sign in again'), findsOneWidget);
       await tester.tap(find.widgetWithText(TextButton, 'Switch account'));
@@ -2997,8 +3003,12 @@ void main() {
       );
       await tester.pumpAndSettle();
       final nav = find.byType(NavigationBar);
+      // Upcoming and Leads are in the header, the rest on the bottom bar.
       Future<void> tab(String name) async {
-        await tester.tap(find.descendant(of: nav, matching: find.text(name)));
+        final onBar = find.descendant(of: nav, matching: find.text(name));
+        await tester.tap(
+          onBar.evaluate().isEmpty ? find.byKey(Key('header$name')) : onBar,
+        );
         await tester.pumpAndSettle();
       }
 

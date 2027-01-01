@@ -131,7 +131,9 @@ class _LeadsScreenState extends ConsumerState<LeadsScreen> {
             alignment: Alignment.centerLeft,
             child: SegmentedButton<LeadStatus>(
               segments: [
-                for (final s in LeadStatus.values)
+                // Leads made into clients are on the Clients tab, so they
+                // aren't listed here.
+                for (final s in const [LeadStatus.open, LeadStatus.dismissed])
                   ButtonSegment(
                     value: s,
                     label: SegmentLabel('${s.label} (${count(s)})'),

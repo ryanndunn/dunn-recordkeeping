@@ -112,7 +112,7 @@ Future<void> pumpApp(
 
 /// Settings → Mileage Log.
 Future<void> openMileageLog(WidgetTester tester) async {
-  await tester.tap(find.text('Settings'));
+  await tester.tap(find.byKey(const Key('openSettings')).hitTestable().first);
   await tester.pumpAndSettle();
   await tester.tap(find.text('Mileage Log'));
   await tester.pumpAndSettle();
@@ -486,7 +486,7 @@ void main() {
     expect(find.text('Call who?'), findsOneWidget);
     expect(find.text('Sam Smith'), findsWidgets);
     expect(find.text('Dana Smith · Daughter'), findsOneWidget);
-    await tester.tapAt(const Offset(10, 10));
+    await tester.tapAt(const Offset(10, 80));
     await tester.pumpAndSettle();
     expect(find.text('Call who?'), findsNothing);
 
@@ -496,7 +496,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Email who?'), findsOneWidget);
     expect(find.text('dana@example.com'), findsOneWidget);
-    await tester.tapAt(const Offset(10, 10));
+    await tester.tapAt(const Offset(10, 80));
     await tester.pumpAndSettle();
 
     // Two addresses: Directions asks which.
@@ -512,7 +512,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await pumpApp(tester, _savedPrefs, openLogTrip: false);
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byKey(const Key('openSettings')).hitTestable().first);
     await tester.pumpAndSettle();
     final scroll = find.byType(Scrollable).first;
 
@@ -574,7 +574,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await pumpApp(tester, _savedPrefs, openLogTrip: false);
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byKey(const Key('openSettings')).hitTestable().first);
     await tester.pumpAndSettle();
     await openClientsTab(tester);
     await tester.tap(find.text('Clinic'));
@@ -892,6 +892,67 @@ void main() {
     expect(
       tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
       0,
+    );
+  });
+
+  testWidgets('the bottom bar has four tabs; Upcoming and Leads are in the '
+      'header, Settings behind the gear', (tester) async {
+    // A narrow phone.
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpApp(tester, _savedPrefs, openLogTrip: false);
+    final bar = find.byType(NavigationBar);
+    final labels = tester
+        .widget<NavigationBar>(bar)
+        .destinations
+        .map((d) => (d as NavigationDestination).label)
+        .toList();
+    expect(labels, ['Clients', 'Calendar', 'Billing', 'Club']);
+    expect(find.byKey(const Key('headerLogo')), findsOneWidget);
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+
+    // The day overview opens from beside Upcoming.
+    await tester.tap(find.byKey(const Key('headerDay')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('dayOverview')), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('dayOverview')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('headerUpcoming')));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Upcoming'), findsOneWidget);
+    // Nothing on the bottom bar looks picked.
+    expect(
+      find.descendant(of: bar, matching: find.byIcon(Icons.people)),
+      findsNothing,
+    );
+
+    await tester.tap(find.byKey(const Key('headerLeads')));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Leads'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('openSettings')).hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
+    expect(
+      find.byKey(const Key('openSettings')).hitTestable(),
+      findsNothing,
+      reason: 'no gear on Settings itself',
+    );
+
+    await tester.tap(find.descendant(of: bar, matching: find.text('Billing')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<NavigationBar>(bar).selectedIndex, 2);
+
+    // The logo goes back to Clients.
+    await tester.tap(find.byKey(const Key('headerLogo')));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Clients'), findsOneWidget);
+    expect(
+      find.descendant(of: bar, matching: find.byIcon(Icons.people)),
+      findsOneWidget,
     );
   });
 

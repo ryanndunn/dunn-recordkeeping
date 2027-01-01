@@ -17,8 +17,24 @@ class MainTabRequest extends Notifier<int?> {
 /// The Clients tab.
 const clientsTab = 0;
 
+/// The Calendar tab.
+const calendarTab = 1;
+
+/// The Billing tab.
+const billingTab = 2;
+
+/// The Club tab.
+const clubTab = 3;
+
+/// The tabs on the bottom bar come first; the rest open from the header
+/// (Upcoming, Leads) or the gear by the refresh button (Settings).
+const bottomTabCount = 4;
+
 /// The Upcoming tab: sessions and consultations booked ahead.
-const upcomingTab = 1;
+const upcomingTab = 4;
 
 /// The Leads tab.
-const leadsTab = 2;
+const leadsTab = 5;
+
+/// Settings.
+const settingsTab = 6;

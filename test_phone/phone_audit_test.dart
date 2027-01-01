@@ -740,10 +740,18 @@ void phoneTest(
 
 typedef Shooter = Future<void> Function(String name);
 
+/// Opens a main tab: on the bottom bar, in the header (Upcoming, Leads),
+/// or Settings by its gear.
 Future<void> tab(WidgetTester tester, String label) async {
-  await tester.tap(
-    find.descendant(of: find.byType(NavigationBar), matching: find.text(label)),
+  final onBar = find.descendant(
+    of: find.byType(NavigationBar),
+    matching: find.text(label),
   );
+  await tester.tap(switch (label) {
+    'Settings' => find.byKey(const Key('openSettings')).hitTestable().first,
+    'Upcoming' || 'Leads' => find.byKey(Key('header$label')),
+    _ => onBar,
+  });
   await tester.pumpAndSettle();
 }
 
@@ -816,6 +824,11 @@ void main() {
     await shootPage(tester, shoot, 'billing', pages: 3);
     await tab(tester, 'Settings');
     await shootPage(tester, shoot, 'settings', pages: 6);
+    await tester.tap(find.byKey(const Key('headerDay')));
+    await tester.pumpAndSettle();
+    await shoot('day_overview');
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
   });
 
   phoneTest('client', (tester, shoot) async {

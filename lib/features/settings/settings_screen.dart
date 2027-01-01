@@ -68,7 +68,7 @@ class SettingsScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Settings'),
-        actions: const [RefreshAllButton()],
+        actions: const [RefreshAllButton(settings: false)],
       ),
       body: PageListView(
         children: [

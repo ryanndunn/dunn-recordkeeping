@@ -119,7 +119,7 @@ class _TrackingActivityPageState extends ConsumerState<TrackingActivityPage> {
             icon: const Icon(Icons.delete_sweep_outlined),
             onPressed: _events.isEmpty ? null : _clear,
           ),
-          RefreshAllButton(onDone: _load),
+          RefreshAllButton(onDone: _load, settings: false),
         ],
       ),
       body: _events.isEmpty
