@@ -3,16 +3,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../models/saved_address.dart';
 import '../../services/client_list.dart';
-import '../../services/client_jobs.dart'
-    show ClientJobState, SessionProgress, SessionRow;
+import '../../services/client_jobs.dart' show SessionProgress;
 import '../../services/jobs.dart' show formatClock;
 import '../../state/money_provider.dart'
-    show allSessionsProvider, toBillProvider, unpaidBillsProvider;
+    show toBillProvider, unpaidBillsProvider;
 import '../../state/providers.dart';
 import '../../widgets/client_dialog.dart';
 import '../../widgets/page_body.dart';
 import '../../widgets/ledger_table.dart' show striped;
-import '../payments/session_details_page.dart' show openSessionDetails;
 import '../policy_forms/policy_forms_page.dart';
 import 'client_page.dart';
 import 'client_status.dart';
@@ -109,13 +107,6 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
       _sort,
       now,
     );
-    // Sessions still ahead (or on now), soonest first: at the top of
-    // All clients, following the search.
-    final shown = {for (final c in found) c.id};
-    final upcoming = _show != null
-        ? const <SessionRow>[]
-        : upcomingSessions(ref.watch(allSessionsProvider), now, shown);
-    final lead = upcoming.isEmpty ? 0 : 1;
 
     return Scaffold(
       appBar: AppBar(
@@ -281,7 +272,7 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                             ),
                           ),
                           Expanded(
-                            child: clients.isEmpty && upcoming.isEmpty
+                            child: clients.isEmpty
                                 ? Padding(
                                     padding: readablePadding(
                                       width,
@@ -301,20 +292,10 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                                       width,
                                       const EdgeInsets.only(bottom: 88),
                                     ),
-                                    itemCount: lead + clients.length,
+                                    itemCount: clients.length,
                                     separatorBuilder: (_, _) =>
                                         const Divider(height: 1),
-                                    itemBuilder: (context, at) {
-                                      if (at < lead) {
-                                        return UpcomingSessionsList(
-                                          rows: upcoming,
-                                          now: now,
-                                          clientsHeading: clients.isNotEmpty,
-                                          onOpenClient: (c) =>
-                                              _openClient(context, c),
-                                        );
-                                      }
-                                      final i = at - lead;
+                                    itemBuilder: (context, i) {
                                       final c = clients[i];
                                       return Dismissible(
                                         key: ValueKey(c.id),
@@ -382,230 +363,6 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// [rows]' sessions still ahead or on now (booked for a day), of the
-/// clients in [clientIds], soonest first.
-List<SessionRow> upcomingSessions(
-  List<SessionRow> rows,
-  DateTime now,
-  Set<String> clientIds,
-) =>
-    [
-      for (final r in rows)
-        if (r.session.state == ClientJobState.upcoming &&
-            clientIds.contains(r.client.id) &&
-            r.session.scheduled != null &&
-            !r.session.scheduled!.undated &&
-            (r.session.scheduled!.end ?? r.session.scheduled!.start).isAfter(
-              now,
-            ))
-          r,
-    ]..sort(
-      (a, b) =>
-          a.session.scheduled!.start.compareTo(b.session.scheduled!.start),
-    );
-
-/// [rows] grouped by client, in order of each client's soonest session
-/// (each client's sessions soonest first, as [rows] are).
-List<List<SessionRow>> upcomingByClient(List<SessionRow> rows) {
-  final groups = <String, List<SessionRow>>{};
-  for (final r in rows) {
-    (groups[r.client.id] ??= []).add(r);
-  }
-  return groups.values.toList();
-}
-
-/// The upcoming sessions at the top of All clients, grouped by client:
-/// the client's name (tap to open them), then each session's when, where
-/// and whether it's billed (tap for its details). The first few clients
-/// show, the rest on asking.
-class UpcomingSessionsList extends StatefulWidget {
-  const UpcomingSessionsList({
-    super.key,
-    required this.rows,
-    required this.now,
-    this.clientsHeading = true,
-    this.onOpenClient,
-  });
-
-  final List<SessionRow> rows;
-  final DateTime now;
-
-  /// Puts a "Clients" heading under it, for the list that follows.
-  final bool clientsHeading;
-
-  /// Opens a client, from their name over their sessions.
-  final void Function(SavedAddress client)? onOpenClient;
-
-  /// How many clients show before "Show all".
-  static const few = 5;
-
-  @override
-  State<UpcomingSessionsList> createState() => _UpcomingSessionsListState();
-}
-
-class _UpcomingSessionsListState extends State<UpcomingSessionsList> {
-  bool _all = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final rows = widget.rows;
-    final groups = upcomingByClient(rows);
-    final shown = _all
-        ? groups
-        : groups.take(UpcomingSessionsList.few).toList();
-    var stripe = 0;
-    Widget heading(String text) => Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      child: Text(
-        text,
-        style: theme.textTheme.titleSmall?.copyWith(
-          color: theme.colorScheme.primary,
-        ),
-      ),
-    );
-    return Column(
-      key: const Key('upcomingSessions'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        heading('Upcoming sessions (${rows.length})'),
-        for (final group in shown) ...[
-          _UpcomingClient(
-            client: group.first.client,
-            count: group.length,
-            onTap: widget.onOpenClient == null
-                ? null
-                : () => widget.onOpenClient!(group.first.client),
-          ),
-          for (final r in group)
-            striped(context, stripe++, _UpcomingTile(row: r, now: widget.now)),
-        ],
-        if (groups.length > UpcomingSessionsList.few)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: TextButton(
-                onPressed: () => setState(() => _all = !_all),
-                child: Text(
-                  _all ? 'Show fewer' : 'Show all ${groups.length} clients',
-                ),
-              ),
-            ),
-          ),
-        if (widget.clientsHeading) heading('Clients'),
-      ],
-    );
-  }
-}
-
-/// A client's name over their upcoming sessions, with how many.
-class _UpcomingClient extends StatelessWidget {
-  const _UpcomingClient({
-    required this.client,
-    required this.count,
-    this.onTap,
-  });
-
-  final SavedAddress client;
-  final int count;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ListTile(
-      key: Key('upcomingClient:${client.id}'),
-      dense: true,
-      contentPadding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
-      leading: CircleAvatar(
-        radius: 14,
-        backgroundColor: theme.colorScheme.primaryContainer,
-        child: Text(
-          clientInitials(client.name),
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.onPrimaryContainer,
-          ),
-        ),
-      ),
-      title: Text(
-        client.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.titleSmall,
-      ),
-      trailing: Text(
-        count == 1 ? '1 session' : '$count sessions',
-        style: theme.textTheme.labelMedium?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
-      onTap: onTap,
-    );
-  }
-}
-
-class _UpcomingTile extends StatelessWidget {
-  const _UpcomingTile({required this.row, required this.now});
-
-  final SessionRow row;
-  final DateTime now;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final b = row.session.scheduled!;
-    final on = !b.start.isAfter(now);
-    final when = on
-        ? 'Now · until ${formatClock(b.end!)}'
-        : [
-            bookingWhen(b, now),
-            if (b.end != null) formatClock(b.end!),
-          ].join('–');
-    final where = sessionPlaces(
-      row.client,
-      row.session,
-    ).map((p) => p.label).join(' → ');
-    final status = row.billing.status;
-    final scheme = theme.colorScheme;
-    final (bg, fg) = switch (status) {
-      BillingStatus.paid => (
-        scheme.primaryContainer,
-        scheme.onPrimaryContainer,
-      ),
-      BillingStatus.billed => (
-        scheme.secondaryContainer,
-        scheme.onSecondaryContainer,
-      ),
-      BillingStatus.needToBill => (
-        scheme.surfaceContainerHighest,
-        scheme.onSurfaceVariant,
-      ),
-    };
-    return ListTile(
-      key: Key('upcoming:${b.id}'),
-      leading: Icon(on ? Icons.play_circle_outline : Icons.event),
-      title: Text(when, maxLines: 2, overflow: TextOverflow.ellipsis),
-      // The client's name is in the heading over it.
-      subtitle: where.isEmpty
-          ? null
-          : Text(where, maxLines: 2, overflow: TextOverflow.ellipsis),
-      trailing: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          status == BillingStatus.paid ? 'Paid' : status.label,
-          style: theme.textTheme.labelMedium?.copyWith(color: fg),
-        ),
-      ),
-      onTap: () => openSessionDetails(context, row),
     );
   }
 }

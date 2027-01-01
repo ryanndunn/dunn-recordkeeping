@@ -132,16 +132,30 @@ class AddressMatcher {
 
   /// Lowercases, drops punctuation and country suffixes, and shortens common
   /// street words so "123 Main Street, Suite 4" equals "123 main st ste 4".
+  ///
+  /// Remembered, since the same few addresses are compared over and over
+  /// (each session against each client's addresses).
   static String normalize(String input) {
+    final known = _normalized[input];
+    if (known != null) return known;
+    if (_normalized.length >= 2000) _normalized.clear();
+    return _normalized[input] = _normalize(input);
+  }
+
+  static final _normalized = <String, String>{};
+  static final _country = RegExp(
+    r'(,\s*|\s+)(usa|us|united states( of america)?)$',
+  );
+  static final _punctuation = RegExp(r"[^\w\s]");
+  static final _spaces = RegExp(r'\s+');
+
+  static String _normalize(String input) {
     var s = input.toLowerCase().trim();
-    s = s.replaceAll(
-      RegExp(r'(,\s*|\s+)(usa|us|united states( of america)?)$'),
-      '',
-    );
+    s = s.replaceAll(_country, '');
     s = s.replaceAll('#', ' ste ');
-    s = s.replaceAll(RegExp(r"[^\w\s]"), ' ');
+    s = s.replaceAll(_punctuation, ' ');
     final words = s
-        .split(RegExp(r'\s+'))
+        .split(_spaces)
         .where((w) => w.isNotEmpty)
         .map((w) => _abbreviations[w] ?? w);
     return words.join(' ');

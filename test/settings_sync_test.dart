@@ -2707,7 +2707,14 @@ void main() {
         findsOneWidget,
       );
       await openBillingSessions(tester);
-      expect(find.text('Upcoming'), findsNothing);
+      expect(
+        // A section heading, not the bottom bar's Upcoming tab.
+        find.descendant(
+          of: find.byType(ListView),
+          matching: find.text('Upcoming'),
+        ),
+        findsNothing,
+      );
       expect(
         find.text('Nothing to bill. Every session is billed or paid.'),
         findsOneWidget,
@@ -2907,7 +2914,14 @@ void main() {
       await tester.pumpAndSettle();
       // No Upcoming section on Billing: it's under Need to bill until
       // it's billed (upcoming sessions are listed on Clients).
-      expect(find.text('Upcoming'), findsNothing);
+      expect(
+        // A section heading, not the bottom bar's Upcoming tab.
+        find.descendant(
+          of: find.byType(ListView),
+          matching: find.text('Upcoming'),
+        ),
+        findsNothing,
+      );
       expect(find.text('Scheduled'), findsOneWidget);
       // How Dan pays, and that he needs tax receipts; Carol pays by
       // check and hasn't said.
@@ -2939,7 +2953,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.widgetWithText(AppBar, 'Clients'), findsOneWidget);
       expect(find.widgetWithText(AppBar, 'Carol Lee'), findsNothing);
-      expect(find.text('Upcoming sessions (1)'), findsOneWidget);
+      expect(find.text('Next session · Tomorrow · 9:00 AM'), findsOneWidget);
       await tester.tap(
         find.descendant(
           of: find.byType(NavigationBar),
@@ -3036,17 +3050,15 @@ void main() {
       // And on the clients list.
       await tab('Clients');
       expect(find.text('Next session · Tomorrow · 9:00 AM'), findsOneWidget);
-      // Upcoming sessions first, above the clients; tap one for details.
-      expect(find.text('Upcoming sessions (1)'), findsOneWidget);
+      // Not listed on All clients any more: on the Upcoming tab.
+      expect(find.byKey(const Key('upcomingSessions')), findsNothing);
+      await tab('Upcoming');
+      expect(find.text('Sessions (1)'), findsOneWidget);
       expect(find.text('Tomorrow · 9:00 AM–12:00 PM'), findsOneWidget);
       // Under the client's name, which opens them.
-      expect(find.widgetWithText(ListTile, 'Carol Lee').first, findsOneWidget);
+      expect(find.byKey(const Key('upcomingClient:c1')), findsOneWidget);
       expect(find.text('1 session'), findsOneWidget);
       expect(find.text('Home'), findsWidgets);
-      expect(
-        tester.getTopLeft(find.text('Upcoming sessions (1)')).dy,
-        lessThan(tester.getTopLeft(find.text('Clients').last).dy),
-      );
       await tester.tap(find.text('Tomorrow · 9:00 AM–12:00 PM'));
       await tester.pumpAndSettle();
       expect(find.text('Session details'), findsOneWidget);
@@ -3067,10 +3079,18 @@ void main() {
       expect(find.byTooltip('Pick a day'), findsOneWidget);
 
       // The bottom bar opens Billing's main page, not these details.
+      await tab('Upcoming');
+      expect(find.text('No sessions booked ahead.'), findsOneWidget);
+      // The toggle switches to consultations, as Billing's does.
+      await tester.tap(find.text('Consultations (0)'));
+      await tester.pumpAndSettle();
+      expect(find.text('No consultations booked.'), findsOneWidget);
+      expect(find.text('No sessions booked ahead.'), findsNothing);
+      await tester.tap(find.text('Sessions (0)'));
+      await tester.pumpAndSettle();
       await tab('Clients');
       expect(find.text('Session not scheduled'), findsOneWidget);
       expect(find.textContaining('Next session'), findsNothing);
-      expect(find.byKey(const Key('upcomingSessions')), findsNothing);
       await tab('Billing');
       expect(find.text('Session details'), findsNothing);
       expect(find.text('Not scheduled'), findsOneWidget);

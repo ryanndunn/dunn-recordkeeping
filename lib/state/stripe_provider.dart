@@ -262,8 +262,13 @@ class StripeNotifier extends Notifier<StripeState> {
     List<StripeLink> openLinks = const [],
   ]) async {
     final at = ref.read(clockProvider)();
+    // Nothing new: keep the same list, so what's worked out from it (the
+    // payments table, fees) isn't worked out again.
+    String json(List<StripePayment> l) =>
+        jsonEncode([for (final p in l) p.toJson()]);
+    final same = json(payments) == json(state.payments);
     state = StripeState(
-      payments: payments,
+      payments: same ? state.payments : payments,
       checkedAt: at,
       since: since,
       openLinks: openLinks,
@@ -606,7 +611,7 @@ class StripePaidNoticesNotifier extends Notifier<List<String>> {
 final unmatchedStripeProvider = Provider<List<StripePayment>>((ref) {
   final decisions = ref.watch(stripeDecisionsProvider);
   return [
-    for (final p in ref.watch(stripeProvider).payments)
+    for (final p in ref.watch(stripeProvider.select((s) => s.payments)))
       if (!p.fullyRefunded && !decisions.containsKey(p.id)) p,
   ];
 });

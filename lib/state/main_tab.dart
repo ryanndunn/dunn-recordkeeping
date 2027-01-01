@@ -16,3 +16,9 @@ class MainTabRequest extends Notifier<int?> {
 
 /// The Clients tab.
 const clientsTab = 0;
+
+/// The Upcoming tab: sessions and consultations booked ahead.
+const upcomingTab = 1;
+
+/// The Leads tab.
+const leadsTab = 2;

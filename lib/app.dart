@@ -12,6 +12,7 @@ import 'features/leads/leads_screen.dart';
 import 'features/payments/payments_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/settings/team_section.dart' show askWhoseDevice;
+import 'features/upcoming/upcoming_screen.dart';
 import 'state/calendar_provider.dart';
 import 'state/leads_provider.dart';
 import 'state/main_tab.dart';
@@ -200,6 +201,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   static const _pages = [
     ClientsScreen(),
+    UpcomingScreen(),
     LeadsScreen(),
     ClubScreen(),
     CalendarScreen(),
@@ -303,11 +305,17 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 index: _index,
                 children: [
                   for (var i = 0; i < _pages.length; i++)
-                    HeroControllerScope.none(
-                      child: Navigator(
-                        key: _tabs[i],
-                        onGenerateRoute: (_) =>
-                            MaterialPageRoute<void>(builder: (_) => _pages[i]),
+                    // Tabs out of sight keep their place but stop
+                    // animating and rebuilding; they catch up when shown.
+                    TickerMode(
+                      enabled: i == _index,
+                      child: HeroControllerScope.none(
+                        child: Navigator(
+                          key: _tabs[i],
+                          onGenerateRoute: (_) => MaterialPageRoute<void>(
+                            builder: (_) => _pages[i],
+                          ),
+                        ),
                       ),
                     ),
                 ],
@@ -316,12 +324,40 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ],
         ),
       ),
-      // Six labels share a phone's width: with large text they'd break
+      // Seven labels share a phone's width: with large text they'd break
       // mid-word ("Calend-ar"), so they stop growing a little past normal.
       bottomNavigationBar: MediaQuery.withClampedTextScaling(
         maxScaleFactor: 1.1,
-        child: _navigationBar(newLeads),
+        child: _fitLabels(context, _navigationBar(newLeads)),
       ),
+    );
+  }
+
+  /// On a phone, seven labels are tight ("Upcoming" would break onto two
+  /// lines): their letters close up a little, and get a touch smaller on
+  /// the narrowest phones. Same colors as usual.
+  Widget _fitLabels(BuildContext context, Widget bar) {
+    final width = MediaQuery.sizeOf(context).width;
+    if (width >= 440) return bar;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final base = theme.textTheme.labelMedium!.copyWith(
+      letterSpacing: 0,
+      fontSize: width < 380 ? 11 : null,
+    );
+    return NavigationBarTheme(
+      data: theme.navigationBarTheme.copyWith(
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => base.copyWith(
+            color: states.contains(WidgetState.disabled)
+                ? scheme.onSurfaceVariant.withValues(alpha: 0.38)
+                : states.contains(WidgetState.selected)
+                ? scheme.onSurface
+                : scheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+      child: bar,
     );
   }
 
@@ -333,6 +369,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         icon: Icon(Icons.people_outline),
         selectedIcon: Icon(Icons.people),
         label: 'Clients',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.event_note_outlined),
+        selectedIcon: Icon(Icons.event_note),
+        label: 'Upcoming',
       ),
       NavigationDestination(
         icon: Badge(

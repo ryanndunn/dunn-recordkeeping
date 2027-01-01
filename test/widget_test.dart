@@ -1338,7 +1338,14 @@ void main() {
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Add session'));
     await tester.pumpAndSettle();
-    expect(find.text('Upcoming'), findsOneWidget);
+    expect(
+      // A section heading, not the bottom bar's Upcoming tab.
+      find.descendant(
+        of: find.byType(ListView),
+        matching: find.text('Upcoming'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('1 · \$225.00'), findsOneWidget);
     expect(find.text('11/15/26'), findsOneWidget);
     expect(find.text('Scheduled'), findsOneWidget);
@@ -1379,7 +1386,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Cancel session'));
     await tester.pumpAndSettle();
-    expect(find.text('Upcoming'), findsNothing);
+    expect(
+      // A section heading, not the bottom bar's Upcoming tab.
+      find.descendant(
+        of: find.byType(ListView),
+        matching: find.text('Upcoming'),
+      ),
+      findsNothing,
+    );
     expect(find.textContaining('No sessions yet'), findsOneWidget);
   });
 

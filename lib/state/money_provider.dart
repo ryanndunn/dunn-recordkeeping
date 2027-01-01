@@ -215,7 +215,8 @@ final ledgerProvider = Provider<List<LedgerPayment>>(
     clients: ref.watch(addressesProvider),
     manual: ref.watch(manualPaymentsProvider),
     club: ref.watch(clubPaymentsProvider),
-    stripe: ref.watch(stripeProvider).payments,
+    // Only the payments: not "checking…" and back on each Stripe check.
+    stripe: ref.watch(stripeProvider.select((s) => s.payments)),
     stripeDecisions: ref.watch(stripeDecisionsProvider),
     venmoFee: ref.watch(settingsProvider.select((s) => s.business)).venmoFeeOn,
   ),
@@ -272,7 +273,7 @@ final toBillProvider = Provider<BillTotals>(
 final allExpensesProvider = Provider<List<Expense>>(
   (ref) => [
     ...ref.watch(expensesProvider),
-    ...stripeFeeExpenses(ref.watch(stripeProvider).payments),
+    ...stripeFeeExpenses(ref.watch(stripeProvider.select((s) => s.payments))),
     ...venmoFeeExpenses(ref.watch(ledgerProvider)),
   ],
 );
